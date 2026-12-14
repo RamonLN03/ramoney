@@ -587,9 +587,10 @@ V.revision = () => {
     <button class="btn ${frac < .8 || c.closed ? 'ghost' : ''}" data-act="closeCycle" data-arg="${key}" ${preStart() ? 'disabled style="opacity:.4"' : ''}>${c.closed ? 'Ver cierre' : 'Cerrar el mes'}</button>
   </div>
   <div class="card" style="display:grid;gap:10px">
-    <div class="row between"><div class="b">Recordatorio de los domingos</div></div>
-    <p class="small mute">Añade un aviso semanal a tu calendario los domingos a las 15:00, y otro el día de cobro.</p>
-    <div class="btns"><button class="btn" data-act="gcal">Google Calendar</button><button class="btn ghost" data-act="ics">Archivo .ics</button></div>
+    <div class="row between"><div class="b">Recordatorios</div><span class="status ${subJSON ? 'good' : 'warn'}">${subJSON ? 'Activados' : 'Sin activar'}</span></div>
+    <p class="small mute">Notificaciones los domingos a las 15:00, el día 14 para cerrar el mes y el día de cobro.</p>
+    <button class="btn" data-go="avisos">Notificaciones</button>
+    <div class="btns"><button class="btn ghost" data-act="gcal">Google Calendar</button><button class="btn ghost" data-act="ics">Archivo .ics</button></div>
   </div>
   <div class="sec-title"><h2>Historial: plan frente a realidad</h2></div>
   ${closed.length ? `<div class="card scroll"><table class="t"><thead><tr><th>Mes</th><th>Cobro</th><th>Gasto plan</th><th>Gasto real</th><th>Ahorrado</th></tr></thead><tbody>${closed.map(([k, v]) => `<tr><td>${MES[+k.split('-')[1] - 1]} ${k.slice(2, 4)}</td><td>${money(v.income)}</td><td>${money(v.planVar)}</td><td class="${v.realVar > v.planVar ? 'neg' : 'pos'}">${money(v.realVar)}</td><td class="b">${money(v.saved)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="card empty">Cuando cierres tu primer mes verás aquí cómo de bien se cumple el plan.</div>'}
@@ -1492,7 +1493,7 @@ function moreSheet() {
     ['Herramientas', [['tickets', 'receipt', 'Tickets y garantías', 'Foto, gasto automático y plazos'], ['simulador', 'sim', 'Simulador', '¿Y si cambia el alquiler o llega el bonus?'], ['viajes', 'travel', 'Viajes', 'Vuelos a España y cuándo comprar'], ['practica', 'invest', 'Bolsa de práctica', 'Invierte RaPoints a precios reales']]],
     ['Tu dinero', [['patrimonio', 'save', 'Patrimonio', 'Libras y euros en una cifra'], ['resumen', 'cal', 'Resumen anual', 'Tu año en números'], ['intereses', 'bulb', 'Intereses', 'Compara tu cuenta de ahorro'], ['pension', 'buffer', 'Pensión', 'Aportaciones y proyección']]],
     ['Reino Unido', [['nomina', 'check', 'Comprobar nómina', 'Código fiscal e impuestos'], ['isa', 'invest', 'ISA', 'Tu límite de 20.000 £'], ['credito', 'sub', 'Historial de crédito', 'Pasos para construirlo']]],
-    ['App', [['seguridad', 'lock', 'Bloqueo', 'Huella o PIN'], ['copia', 'save', 'Copia cifrada', 'Guárdala en Google Drive'], ['ajustes', 'gear', 'Ajustes', 'Nómina, plan y datos']]],
+    ['App', [['avisos', 'cal', 'Notificaciones', 'Domingo, cierre y cobro'], ['seguridad', 'lock', 'Bloqueo', 'Huella o PIN'], ['copia', 'save', 'Copia cifrada', 'Guárdala en Google Drive'], ['ajustes', 'gear', 'Ajustes', 'Nómina, plan y datos']]],
   ];
   openSheet(`<h2>Más</h2>${G.map(([g, items]) => `<div class="small b mute" style="margin-bottom:-4px">${g}</div><div class="tiles">${items.map(([r, ic, t, s]) => `<button class="tile" data-go="${r}"><span class="swatch" style="background:var(--brand-soft);color:var(--brand-ink)">${icon(ic)}</span><b>${t}</b><span class="xs mute">${s}</span></button>`).join('')}</div>`).join('')}`);
 }
@@ -1878,6 +1879,50 @@ Object.assign(ACT, {
     L.on = true; save(); render(); if (L.cred) toast('Bloqueo con huella activado');
   },
 });
+
+/* ---------- Notificaciones push ---------- */
+const VAPID_PUBLIC = 'BBP-CB45XGe7O9Vu2hL5ytviB8jeTrU5N47zjC5VJpP_xPsRNe-udRzusYTWF_1IsfCOhKOYap5xOV-3coGuYBQ';
+const urlB64 = s => { const p = '='.repeat((4 - s.length % 4) % 4); return Uint8Array.from(atob((s + p).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)); };
+async function pushSub(create) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('nosupport');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub && create) {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new Error('denied');
+    sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:urlB64(VAPID_PUBLIC)});
+  }
+  return sub;
+}
+let subJSON = null;
+V.avisos = () => {
+  const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+  return `<section class="view">
+  <div><h1 class="page-title">Notificaciones</h1><p class="page-sub">Avisos reales en tu móvil, aunque RaMoney esté cerrada.</p></div>
+  <div class="card list" style="padding-block:4px">
+    <div class="item"><span class="swatch" style="background:var(--brand)">${icon('check')}</span><div class="grow"><div class="t">Revisión del domingo</div><div class="s">Cada domingo a las 15:00</div></div></div>
+    <div class="item"><span class="swatch" style="background:var(--warn)">${icon('cal')}</span><div class="grow"><div class="t">Cierre del mes</div><div class="s">El día 14 a las 20:00</div></div></div>
+    <div class="item"><span class="swatch" style="background:var(--good)">${icon('invest')}</span><div class="grow"><div class="t">Día de cobro</div><div class="s">El día 15 a las 9:00</div></div></div>
+  </div>
+  <div class="card" style="display:grid;gap:12px">
+    <div class="row between"><div class="b">Estado</div><span class="status ${subJSON ? 'good' : perm === 'denied' ? 'bad' : 'warn'}">${subJSON ? 'Activadas en este móvil' : perm === 'denied' ? 'Bloqueadas' : 'Sin activar'}</span></div>
+    ${subJSON ? '' : '<button class="btn" data-act="pushOn">Activar notificaciones</button>'}
+    ${perm === 'denied' ? '<p class="small mute">Las bloqueaste. Actívalas en Ajustes de Android → Apps → RaMoney (o Chrome) → Notificaciones.</p>' : ''}
+    ${subJSON ? `<div class="small mute">Último paso, solo una vez: copia este código y pégalo como secreto <b style="color:var(--ink)">PUSH_SUBSCRIPTION</b> en GitHub (o envíaselo a Claude).</div>
+    <textarea class="inp" readonly id="subTxt">${esc(subJSON)}</textarea>
+    <div class="btns"><button class="btn" data-act="pushCopy">Copiar código</button><a class="btn ghost" href="https://github.com/RamonLN03/ramoney/settings/secrets/actions/new" target="_blank" rel="noopener">Abrir GitHub</a></div>
+    <button class="btn ghost" data-act="pushTest">Probar notificación en este móvil</button>` : ''}
+    <p class="xs mute">El servidor de avisos solo guarda la dirección de notificaciones de tu móvil. Tus cifras nunca salen de aquí.</p>
+  </div>
+</section>`;
+};
+async function refreshSub() { try { const s = await pushSub(false); const j = s ? JSON.stringify(s) : null; if (j !== subJSON) { subJSON = j; if (route() === 'avisos') render(); } } catch (e) {} }
+Object.assign(ACT, {
+  pushOn: async () => { try { const s = await pushSub(true); subJSON = JSON.stringify(s); S.settings.pushOn = true; save(); render(); toast('Notificaciones activadas'); } catch (e) { toast(e.message === 'denied' ? 'Has rechazado el permiso' : e.message === 'nosupport' ? 'Instala RaMoney en la pantalla de inicio para activarlas' : 'No se pudieron activar'); render(); } },
+  pushCopy: async () => { try { await navigator.clipboard.writeText(subJSON); toast('Código copiado'); } catch (e) { const t = $('#subTxt'); t.select(); toast('Selecciónalo y cópialo'); } },
+  pushTest: async () => { const reg = await navigator.serviceWorker.ready; reg.showNotification('Revisión del domingo', {body:'Así te llegará el aviso cada domingo a las 15:00.', icon:'icons/icon-192.png', badge:'icons/favicon-32.png', data:{url:'./#revision'}}); },
+});
+refreshSub();
 
 /* ---------- Arranque ---------- */
 if (!checkPlanLink()) {

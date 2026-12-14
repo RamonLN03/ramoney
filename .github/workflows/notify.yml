@@ -1,0 +1,38 @@
+name: Notificaciones RaMoney
+on:
+  schedule:
+    - cron: '7 14 * * 0'   # domingo 15:00 Londres (horario de verano)
+    - cron: '7 15 * * 0'   # domingo 15:00 Londres (invierno)
+    - cron: '7 19 14 * *'  # día 14, 20:00: cierra el mes
+    - cron: '7 20 14 * *'
+    - cron: '7 8 15 * *'   # día 15, 09:00: día de cobro
+    - cron: '7 9 15 * *'
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: 'Tipo de aviso de prueba (sunday, close, payday)'
+        default: 'sunday'
+permissions:
+  actions: write
+  contents: read
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-save web-push@3.6.7
+      - run: node scripts/notify.mjs
+        env:
+          SCHED: ${{ github.event.schedule }}
+          KIND: ${{ github.event.inputs.kind }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          PUSH_SUBSCRIPTION: ${{ secrets.PUSH_SUBSCRIPTION }}
+      # GitHub desactiva los workflows programados tras 60 días sin actividad: esto lo evita.
+      - name: Mantener activo
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT repos/${{ github.repository }}/actions/workflows/notify.yml/enable || true
