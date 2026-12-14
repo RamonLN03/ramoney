@@ -65,7 +65,7 @@ const KEY = 'ramoney.v1';
 function blank() {
   return {
     v: 1,
-    settings: {ready:false, name:'', grossAnnual:0, payday:15, pensionPct:5, prevTaxable:0, firstPay:'', alpha:0.4, efTarget:6000, growth:6, autoB:true, extraTo:'ahorro', finnhub:''},
+    settings: {ready:false, name:'', grossAnnual:0, payday:15, pensionPct:5, prevTaxable:0, firstPay:'', firstExtraDays:0, alpha:0.4, efTarget:6000, growth:6, autoB:true, extraTo:'ahorro', finnhub:''},
     accounts: [
       {id:'monzo', name:'Monzo', cur:'GBP', role:'Ahorro y gastos fijos'},
       {id:'revolut', name:'Revolut', cur:'GBP', role:'Gasto del día a día'},
@@ -167,7 +167,7 @@ const TAX = {pa:12570, basic:37700, qeL:6240, qeU:50270, niPT:12570, niUEL:50270
 const taxYearOf = key => { const [y, m] = key.split('-').map(Number); return m >= 4 ? y : y - 1; };
 const taxMonthOf = key => ((+key.split('-')[1] - 4 + 12) % 12) + 1;
 const keyForTM = (ty, k) => { const m = ((k - 1 + 3) % 12) + 1; return `${m >= 4 ? ty : ty + 1}-${pad(m)}`; };
-const grossFor = key => (S.settings.firstPay && key < S.settings.firstPay) ? 0 : (+S.settings.grossAnnual || 0) / 12;
+const grossFor = key => { const s = S.settings, fp = s.firstPay, a = +s.grossAnnual || 0; if (fp && key < fp) return 0; return a / 12 + (fp && key === fp ? a / 365 * (+s.firstExtraDays || 0) : 0); };
 const pensionFor = g => g <= 0 ? 0 : (+S.settings.pensionPct || 0) / 100 * Math.max(0, Math.min(g, TAX.qeU/12) - TAX.qeL/12);
 function payslip(key) {
   const ty = taxYearOf(key), tm = taxMonthOf(key);
@@ -594,6 +594,7 @@ V.ajustes = () => {
     <label class="f">Nombre<input class="inp" data-set="name" value="${esc(s.name)}"></label>
     <div class="grid2"><label class="f">Sueldo bruto anual (£)<input class="inp num" inputmode="decimal" data-set="grossAnnual" value="${esc(s.grossAnnual)}"></label><label class="f">Día de cobro<input class="inp num" inputmode="numeric" data-set="payday" value="${esc(s.payday)}"></label></div>
     <div class="grid2"><label class="f">Pensión (% aportas tú)<input class="inp num" inputmode="decimal" data-set="pensionPct" value="${esc(s.pensionPct)}"></label><label class="f">Primer cobro (AAAA-MM)<input class="inp" data-set="firstPay" value="${esc(s.firstPay)}" placeholder="2026-12"></label></div>
+    <label class="f">Días extra en el primer cobro<input class="inp num" inputmode="numeric" data-set="firstExtraDays" value="${esc(s.firstExtraDays)}"></label>
     <label class="f">Ingresos con impuestos previos este año fiscal (£)<input class="inp num" inputmode="decimal" data-set="prevTaxable" value="${esc(s.prevTaxable)}"></label>
     <div class="scroll"><table class="t"><thead><tr><th>Cobro</th><th>Bruto</th><th>Pensión</th><th>Impuesto</th><th>NI</th><th>Neto</th></tr></thead><tbody>${months.map(k => { const p = payslip(k), c = S.cycles[k]; return `<tr><td>${MES[+k.split('-')[1] - 1]} ${k.slice(2, 4)}</td><td>${money(p.gross)}</td><td>${money(p.pension)}</td><td>${money(p.tax)}</td><td>${money(p.ni)}</td><td class="b">${c?.income != null ? money(c.income) + ' ✓' : money(p.net)}</td></tr>`; }).join('')}</tbody></table></div>
     <p class="xs mute">Estimación con código 1257L acumulado, pensión de auto-enrolment sobre ingresos cualificados y tipos 2026/27. Tu nómina real manda: confírmala cada mes en Revisión.</p>
@@ -654,7 +655,7 @@ function after(r) {
   }
   if (r === 'ajustes') {
     $$('[data-set]').forEach(i => i.onchange = () => {
-      const k = i.dataset.set, num = ['grossAnnual','payday','pensionPct','prevTaxable','efTarget','growth','alpha'].includes(k);
+      const k = i.dataset.set, num = ['grossAnnual','payday','pensionPct','prevTaxable','firstExtraDays','efTarget','growth','alpha'].includes(k);
       S.settings[k] = num ? parseNum(i.value) : i.value.trim();
       save(); toast('Guardado'); if (k !== 'name' && k !== 'finnhub') render();
     });
