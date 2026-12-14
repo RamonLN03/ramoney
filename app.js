@@ -59,6 +59,8 @@ const IC = {
   sim:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
   gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
   lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  mic:'<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>',
+  send:'<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>',
   trash:'<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
 };
 const icon = (k, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">${IC[k] || IC.other}</svg>`;
@@ -451,6 +453,7 @@ V.inicio = () => {
       <div class="small mute">Objetivo ${money(pr.target)} entre Ahorro e Inversión, según cómo vas gastando.</div>
     </div>
   </div>`}
+  <button class="card rpromo" data-go="ramon">${RAMON_SVG(54, false)}<div class="grow" style="text-align:left"><div class="b">Habla con Ramón</div><div class="small mute">"cena 45 el viernes" o súbele tu extracto</div></div>${icon('chev')}</button>
   <div class="sec-title"><h2>Tus fondos</h2><button data-go="fondos">Ver todo</button></div>
   <div class="strip">${S.funds.map(f => `<button class="fund-chip" data-act="editFund" data-arg="${f.id}">
     <div class="row between">${swatch(f)}<span class="xs mute b">${f.alloc ? '+' + money(f.alloc, f.cur) + '/mes' : ''}</span></div>
@@ -1036,6 +1039,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet()
 window.addEventListener('hashchange', () => {
   if (checkPlanLink()) return;
   if (route() === 'nuevo') { history.replaceState(null, '', '#inicio'); render(); txSheet(); return; }
+  if (route() === 'cobro' || route() === 'cierre') { const a = route(); history.replaceState(null, '', '#revision'); render(); if (S.settings.ready) a === 'cobro' ? startCycleSheet() : closeSheetCycle(pendingCloses()[0] || curKey()); return; }
   window.scrollTo(0, 0); render();
 });
 
@@ -1490,17 +1494,18 @@ function paperPosSheet(sym) {
 /* ---------- Menú Más ---------- */
 function moreSheet() {
   const G = [
-    ['Herramientas', [['tickets', 'receipt', 'Tickets y garantías', 'Foto, gasto automático y plazos'], ['simulador', 'sim', 'Simulador', '¿Y si cambia el alquiler o llega el bonus?'], ['viajes', 'travel', 'Viajes', 'Vuelos a España y cuándo comprar'], ['practica', 'invest', 'Bolsa de práctica', 'Invierte RaPoints a precios reales']]],
+    ['Herramientas', [['ramon', 'sub', 'Ramón', 'Tu asistente de gastos'], ['tickets', 'receipt', 'Tickets y garantías', 'Foto, gasto automático y plazos'], ['simulador', 'sim', 'Simulador', '¿Y si cambia el alquiler o llega el bonus?'], ['viajes', 'travel', 'Viajes', 'Vuelos a España y cuándo comprar'], ['practica', 'invest', 'Bolsa de práctica', 'Invierte RaPoints a precios reales']]],
     ['Tu dinero', [['patrimonio', 'save', 'Patrimonio', 'Libras y euros en una cifra'], ['resumen', 'cal', 'Resumen anual', 'Tu año en números'], ['intereses', 'bulb', 'Intereses', 'Compara tu cuenta de ahorro'], ['pension', 'buffer', 'Pensión', 'Aportaciones y proyección']]],
     ['Reino Unido', [['nomina', 'check', 'Comprobar nómina', 'Código fiscal e impuestos'], ['isa', 'invest', 'ISA', 'Tu límite de 20.000 £'], ['credito', 'sub', 'Historial de crédito', 'Pasos para construirlo']]],
     ['App', [['avisos', 'cal', 'Notificaciones', 'Domingo, cierre y cobro'], ['seguridad', 'lock', 'Bloqueo', 'Huella o PIN'], ['copia', 'save', 'Copia cifrada', 'Guárdala en Google Drive'], ['ajustes', 'gear', 'Ajustes', 'Nómina, plan y datos']]],
   ];
-  openSheet(`<h2>Más</h2>${G.map(([g, items]) => `<div class="small b mute" style="margin-bottom:-4px">${g}</div><div class="tiles">${items.map(([r, ic, t, s]) => `<button class="tile" data-go="${r}"><span class="swatch" style="background:var(--brand-soft);color:var(--brand-ink)">${icon(ic)}</span><b>${t}</b><span class="xs mute">${s}</span></button>`).join('')}</div>`).join('')}`);
+  openSheet(`<h2>Más</h2>${G.map(([g, items]) => `<div class="small b mute" style="margin-bottom:-4px">${g}</div><div class="tiles">${items.map(([r, ic, t, s]) => `<button class="tile" data-go="${r}">${r === 'ramon' ? RAMON_HEAD(38) : `<span class="swatch" style="background:var(--brand-soft);color:var(--brand-ink)">${icon(ic)}</span>`}<b>${t}</b><span class="xs mute">${s}</span></button>`).join('')}</div>`).join('')}`);
 }
 
 /* ---------- Extras: render y acciones ---------- */
 function afterExtra(r) {
   afterExtra2(r);
+  afterRamon(r);
   if (r === 'tickets') fillImgs();
   if (r === 'simulador') {
     const base = simForecast(null), sc = simForecast(SIM);
@@ -1924,11 +1929,291 @@ Object.assign(ACT, {
 });
 refreshSub();
 
+/* ========== Ramón, el asistente ========== */
+const RAMON_SVG = (size = 120, anim = true) => `<svg class="ramon ${anim ? 'bob' : ''}" viewBox="0 0 120 170" width="${size}" height="${size * 170 / 120}" aria-label="Ramón">
+  <ellipse cx="60" cy="164" rx="34" ry="4" fill="#000" opacity=".12"/>
+  <rect x="44" y="120" width="10" height="34" rx="5" fill="#E8B48A"/><rect x="66" y="120" width="10" height="34" rx="5" fill="#E8B48A"/>
+  <g fill="#FFC83D"><path d="M36 150h22a6 6 0 0 1 6 6v2a3 3 0 0 1-3 3H38a7 7 0 0 1-7-7 4 4 0 0 1 5-4z"/><path d="M84 150H62a6 6 0 0 0-6 6v2a3 3 0 0 0 3 3h23a7 7 0 0 0 7-7 4 4 0 0 0-5-4z"/></g>
+  <g fill="#E0A21A"><circle cx="40" cy="154" r="1.6"/><circle cx="45" cy="153" r="1.6"/><circle cx="50" cy="154" r="1.6"/><circle cx="80" cy="154" r="1.6"/><circle cx="75" cy="153" r="1.6"/><circle cx="70" cy="154" r="1.6"/></g>
+  <path d="M38 104h44l4 26H64l-4-10-4 10H34z" fill="#10B3A3"/><path d="M38 108h44" stroke="#0B8F82" stroke-width="3"/><path d="M80 112l3 16" stroke="#fff" stroke-width="2" opacity=".7"/>
+  <path d="M30 70q30-10 60 0l4 38H26z" fill="#FF7A59"/>
+  <path d="M30 72l-12 22 10 5 8-14z" fill="#FF7A59"/><path d="M90 72l12 22-10 5-8-14z" fill="#FF7A59"/>
+  <rect x="14" y="94" width="11" height="22" rx="5.5" fill="#E8B48A" transform="rotate(14 19 94)"/><rect x="96" y="92" width="11" height="22" rx="5.5" fill="#E8B48A" transform="rotate(-24 101 92)"/>
+  <path d="M52 66l8 14 8-14z" fill="#E8B48A"/><path d="M50 65l10 16M70 65l-10 16" stroke="#E5603E" stroke-width="2.5"/>
+  <g fill="#fff"><circle cx="40" cy="84" r="4"/><circle cx="80" cy="90" r="4"/><circle cx="44" cy="100" r="3.2"/><circle cx="76" cy="76" r="3.2"/><circle cx="24" cy="86" r="2.6"/><circle cx="96" cy="86" r="2.6"/></g>
+  <g fill="#FFC83D"><circle cx="40" cy="84" r="1.4"/><circle cx="80" cy="90" r="1.4"/><circle cx="44" cy="100" r="1.1"/><circle cx="76" cy="76" r="1.1"/></g>
+  <g fill="#2E7D4F"><ellipse cx="34" cy="96" rx="3" ry="1.6" transform="rotate(-30 34 96)"/><ellipse cx="86" cy="100" rx="3" ry="1.6" transform="rotate(30 86 100)"/></g>
+  <path d="M38 40q-3 22 2 36 6 4 10-2l-2-10h24l-2 10q4 6 10 2 5-14 2-36z" fill="#6B3E1F"/>
+  <path d="M42 70q2 8 6 8M78 70q-2 8-6 8" stroke="#8A5530" stroke-width="2" fill="none" stroke-linecap="round"/>
+  <circle cx="35" cy="43" r="5" fill="#E8B48A"/><circle cx="85" cy="43" r="5" fill="#E8B48A"/>
+  <circle cx="60" cy="40" r="25" fill="#F2C29B"/>
+  <path d="M35 38q0-24 25-24t25 24q-3-9-12-11-6 4-13 2-7 3-14 0-9 2-11 9z" fill="#7A4524"/>
+  <path d="M35 38q1-8 5-12M85 38q-1-8-5-12" stroke="#7A4524" stroke-width="5" stroke-linecap="round"/>
+  <g transform="translate(0 -2)"><rect x="42" y="16" width="15" height="9" rx="4.5" fill="#1F2430"/><rect x="63" y="16" width="15" height="9" rx="4.5" fill="#1F2430"/><path d="M57 20h6" stroke="#1F2430" stroke-width="2.5"/><rect x="45" y="18" width="5" height="2" rx="1" fill="#fff" opacity=".5"/></g>
+  <ellipse cx="51" cy="40" rx="2.6" ry="3.2" fill="#2A1A10"/><ellipse cx="69" cy="40" rx="2.6" ry="3.2" fill="#2A1A10"/>
+  <circle cx="52" cy="39" r=".9" fill="#fff"/><circle cx="70" cy="39" r=".9" fill="#fff"/>
+  <path d="M45 33q5-3 10-1M65 32q5-2 10 1" stroke="#5A3218" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <path d="M51 51q9 8 18 0" stroke="#8A3B22" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+  <circle cx="45" cy="48" r="3.4" fill="#FF7A59" opacity=".3"/><circle cx="75" cy="48" r="3.4" fill="#FF7A59" opacity=".3"/>
+  <path d="M60 42v5" stroke="#D99A72" stroke-width="2" stroke-linecap="round"/>
+</svg>`;
+const RAMON_HEAD = (s = 34) => `<span class="rhead" style="width:${s}px;height:${s}px">${RAMON_SVG(s * 1.45, false)}</span>`;
+
+const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9&' ]/g, ' ').replace(/\s+/g, ' ').trim();
+const merchantKey = s => { const w = norm(s).replace(/'/g, '').split(' ').filter(x => x && !/^\d+$/.test(x) && !['ltd', 'uk', 'plc', 'store', 'stores', 'london', 'gb', 'www', 'com', 'co', 'the', 'payment', 'card', 'contactless'].includes(x)); return w.slice(0, 2).join(' '); };
+const BUILTIN = [
+  [/\b(tesco|sainsbury|asda|lidl|aldi|co ?op|waitrose|morrisons|iceland|m&s food|mercadona|super(mercado)?|compra|groceries|ocado|carrefour|dia)\b/, 'b:food'],
+  [/\b(cena|comida fuera|copas?|bar|pub|fiesta|discoteca|club|cine|concierto|restaurante|brunch|cerveza|pinta|deliveroo|uber ?eats|just ?eat|nando|wagamama|pizza|burger|kebab|starbucks|costa|pret|cafe|cafeteria|entradas?|teatro|ocio)\b/, 'b:leisure'],
+  [/\b(uber|bolt|taxi|tren|train|bus|metro|tube|tfl|trainline|oyster|national rail|gasolina|parking|lime|bici)\b/, 'b:transport'],
+  [/\b(regalo|regalos|cumple|cumpleanos)\b/, 'f:regalos'],
+  [/\b(vuelo|vuelos|ryanair|easyjet|vueling|iberia|jet2|wizz|hotel|airbnb|booking|hostal)\b/, 'f:viajes'],
+  [/\b(farmacia|boots|superdrug|ropa|zara|primark|h&m|uniqlo|amazon|argos|ikea|peluqueria|barberia|corte de pelo|medico|imprevisto)\b/, 'b:buffer'],
+  [/\b(comida|almuerzo|desayuno|merienda|food)\b/, 'b:food'],
+];
+const TARGET_WORDS = {comida:'b:food', super:'b:food', supermercado:'b:food', food:'b:food', ocio:'b:leisure', fiesta:'b:leisure', salir:'b:leisure', restaurante:'b:leisure', transporte:'b:transport', imprevistos:'b:buffer', imprevisto:'b:buffer', otros:'b:buffer', varios:'b:buffer', compras:'b:buffer', viajes:'f:viajes', viaje:'f:viajes', regalos:'f:regalos', regalo:'f:regalos', ahorro:'f:ahorro', fijo:'x:fixed', fijos:'x:fixed', 'gasto fijo':'x:fixed', ignorar:'x:ignore', transferencia:'x:ignore'};
+function resolveTarget(word) {
+  const w = norm(word).replace(/^(el|la|los|las|de|a|en|un|una|gasto de|gastos de)\s+/, '');
+  if (TARGET_WORDS[w]) return TARGET_WORDS[w];
+  const b = S.budgets.find(x => norm(x.name) === w || norm(x.name).startsWith(w)); if (b) return 'b:' + b.id;
+  const f = S.funds.find(x => norm(x.name) === w || norm(x.name).startsWith(w)); if (f) return 'f:' + f.id;
+  for (const k of Object.keys(TARGET_WORDS)) if (w.includes(k)) return TARGET_WORDS[k];
+  return null;
+}
+const targetName = t => { if (!t) return '¿?'; const [k, id] = t.split(':'); return k === 'b' ? budget(id)?.name : k === 'f' ? 'Fondo ' + (fund(id)?.name || id) : id === 'fixed' ? 'Gasto fijo' : 'Ignorar'; };
+function categorize(text, extraHint) {
+  const n = norm(text); const R = S.rules || {};
+  let best = null; for (const k of Object.keys(R)) if (k && n.includes(k) && (!best || k.length > best.length)) best = k;
+  if (best) return {t:R[best], sure:true, why:'regla'};
+  for (const [re, t] of BUILTIN) if (re.test(n)) return {t, sure:true, why:'palabra'};
+  if (extraHint) return {t:extraHint, sure:false, why:'banco'};
+  return {t:null, sure:false};
+}
+const DIAS = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+function parsePhrase(text) {
+  const items = [], parts = String(text).split(/\s*(?:,(?!\d)|;|\by\b|\be\b|\+)\s*(?=[^;]*\d)/i).filter(p => /\d/.test(p));
+  for (const p of (parts.length ? parts : [text])) {
+    let s = ' ' + p.toLowerCase() + ' ', d = today(), cur = 'GBP';
+    const dm = s.match(/\b(?:el\s+)?(?:dia\s+|día\s+)(\d{1,2})\b|\bel\s+(\d{1,2})(?!\s*(?:€|e\b|euros?|£|libras?|pounds?|[.,]\d))\b/);
+    if (dm) { const n = +(dm[1] || dm[2]); const x = new Date(d.getFullYear(), d.getMonth(), n); if (x > d) x.setMonth(x.getMonth() - 1); d = x; s = s.replace(dm[0], ' '); }
+    if (/\banteayer\b/.test(s)) { d = addDays(today(), -2); s = s.replace(/\banteayer\b/, ' '); }
+    else if (/\bayer\b/.test(s)) { d = addDays(today(), -1); s = s.replace(/\bayer\b/, ' '); }
+    else if (/\bhoy\b/.test(s)) s = s.replace(/\bhoy\b/, ' ');
+    const dn = norm(s).split(' ').map(w => DIAS.indexOf(w)).find(i => i >= 0);
+    if (dn != null && dn >= 0) { const back = (today().getDay() - dn + 7) % 7; d = addDays(today(), -back); s = s.replace(new RegExp('(el\\s+)?' + ['domingo', 'lunes', 'martes', 'mi[eé]rcoles', 'jueves', 'viernes', 's[aá]bado'][dn], 'i'), ' '); }
+    const am = s.match(/(£|€)?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(€|£|euros?|eur\b|libras?|pounds?|quid)?/);
+    if (!am) continue;
+    const amount = parseFloat(am[2].replace(',', '.'));
+    if (/€|eur/.test(am[1] || am[3] || '')) cur = 'EUR';
+    s = s.replace(am[0], ' ');
+    const desc = s.replace(/\b(he|gastado|gaste|gasté|pague|pagué|me|mi|en|de|del|el|la|los|las|un|una|por|para|con|al|a|unos|unas|sobre)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    const c = categorize(desc || p);
+    items.push({id:uid(), amount, cur, date:ymd(d), desc:desc ? desc[0].toUpperCase() + desc.slice(1) : '', t:c.t, sure:c.sure, on:true});
+  }
+  return items;
+}
+function findDup(it, pool = S.tx) {
+  return pool.find(x => !x.adj && Math.abs(toGBP(x.amount, x.cur) - toGBP(it.amount, it.cur)) < .01 && Math.abs(dayDiff(parseYMD(x.date), parseYMD(it.date))) <= 2);
+}
+
+/* CSV */
+function parseCSV(text) {
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true; else if (c === ',' || c === ';' && !text.slice(0, 500).includes(',')) { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+const MONZO_CAT = {groceries:'b:food', eating_out:'b:leisure', entertainment:'b:leisure', transport:'b:transport', shopping:'b:buffer', personal_care:'b:buffer', general:'b:buffer', holidays:'f:viajes', gifts:'f:regalos', bills:'x:fixed', 'eating out':'b:leisure'};
+function readStatement(text) {
+  const rows = parseCSV(text); if (rows.length < 2) return null;
+  const h = rows[0].map(x => norm(x));
+  const col = (...names) => h.findIndex(x => names.includes(x));
+  let bank = 'Banco', out = [];
+  const iD = col('date', 'started date', 'completed date', 'fecha', 'transaction date'), iName = col('name', 'description', 'descripcion', 'merchant', 'payee'), iAmt = col('amount', 'importe', 'money out'), iType = col('type', 'tipo'), iCat = col('category'), iState = col('state'), iCur = col('currency'), iId = col('transaction id', 'id');
+  if (h.includes('emoji') || h.includes('local amount')) bank = 'Monzo'; else if (h.includes('product') || h.includes('started date')) bank = 'Revolut';
+  if (iD < 0 || iName < 0 || iAmt < 0) return null;
+  for (const r of rows.slice(1)) {
+    let amt = parseNum(r[iAmt]); if (h[iAmt] === 'money out') amt = -Math.abs(amt);
+    const type = norm(r[iType] || ''), name = (r[iName] || '').trim();
+    if (iState >= 0 && r[iState] && !/completed|completado/i.test(r[iState])) continue;
+    let ds = (r[iD] || '').trim(), dt;
+    let m = ds.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) dt = new Date(+m[3], +m[2] - 1, +m[1]);
+    else if ((m = ds.match(/^(\d{4})-(\d{2})-(\d{2})/))) dt = new Date(+m[1], +m[2] - 1, +m[3]);
+    if (!dt || isNaN(dt)) continue;
+    const kind = amt >= 0 ? 'in' : /pot|transfer|topup|top up|exchange|savings|vault|card payment to monzo|faster payments in/.test(type + ' ' + norm(name)) && !/card payment|card_payment/.test(type) ? 'transfer' : 'out';
+    out.push({bid:r[iId] || `${ymd(dt)}|${amt}|${name}`, date:ymd(dt), amount:round2(Math.abs(amt)), cur:(r[iCur] || 'GBP').trim().toUpperCase() === 'EUR' ? 'EUR' : 'GBP', name, kind, bankCat:iCat >= 0 ? MONZO_CAT[norm(r[iCat])] : null});
+  }
+  return {bank, rows:out};
+}
+function planImport(st) {
+  const seen = new Set(S.imported || []), used = new Set(), res = {bank:st.bank, items:[], dups:0, fixed:0, transfers:0, income:0, already:0};
+  const fixedNames = S.fixed.map(f => merchantKey(f.name)).filter(Boolean);
+  for (const r of st.rows) {
+    if (seen.has(r.bid)) { res.already++; continue; }
+    if (r.kind === 'in') { res.income++; continue; }
+    if (r.kind === 'transfer') { res.transfers++; continue; }
+    const c = categorize(r.name, r.bankCat), mk = merchantKey(r.name);
+    if (c.t === 'x:ignore') { res.transfers++; continue; }
+    if (c.t === 'x:fixed' || fixedNames.some(k => k && mk && (mk.includes(k) || k.includes(mk)))) { res.fixed++; continue; }
+    const dup = S.tx.find(x => !x.adj && !used.has(x.id) && !x.bid && Math.abs(toGBP(x.amount, x.cur) - toGBP(r.amount, r.cur)) < .01 && Math.abs(dayDiff(parseYMD(x.date), parseYMD(r.date))) <= 2);
+    if (dup) { used.add(dup.id); res.dups++; dup.bid = r.bid; continue; }
+    res.items.push({id:uid(), bid:r.bid, amount:r.amount, cur:r.cur, date:r.date, desc:r.name, t:c.t || 'b:buffer', sure:c.sure, on:true});
+  }
+  return res;
+}
+
+/* Chat */
+let CHAT = [], pending = null, lastBatch = null;
+const say = (html, opts = {}) => { CHAT.push({who:'r', html, ...opts}); };
+const me = text => CHAT.push({who:'u', html:esc(text)});
+function greet() {
+  const h = new Date().getHours(), wk = !S.weeks[weekKey(today())];
+  const name = S.settings.name ? esc(S.settings.name.split(' ')[0]) : '';
+  say(`${h < 14 ? '¡Buenos días' : h < 21 ? '¡Buenas tardes' : '¡Buenas noches'}${name ? ', tocayo' : ''}! Soy Ramón. Dime lo que has gastado, como <b>"cena 45 el viernes"</b> o <b>"Uber 12 ayer"</b>, o súbeme el extracto de Monzo o Revolut.`);
+  if (today().getDay() === 0 && wk) say('Es domingo: ¿hacemos la revisión? Súbeme los extractos de la semana y yo cuadro todo.', {chips:[['Subir extracto', 'pickCSV'], ['Lo apunto a mano', 'focus']]});
+}
+function itemsCard(items, mode) {
+  return `<div class="rcard">${items.map((it, i) => `<div class="rrow ${it.on ? '' : 'off'}">
+    <button class="rchk ${it.on ? 'on' : ''}" data-act="rToggle" data-arg="${i}" aria-label="Incluir">${icon('check')}</button>
+    <div class="grow"><div class="b">${esc(it.desc || 'Gasto')}</div><div class="xs mute">${fmtDay(parseYMD(it.date))}${it.dup ? ' · <span class="neg b">posible duplicado</span>' : ''}</div></div>
+    <button class="rcat ${it.sure ? '' : 'ask'}" data-act="rCat" data-arg="${i}">${esc(targetName(it.t))}</button>
+    <b class="num" style="min-width:64px;text-align:right">${money(it.amount, it.cur, true)}</b></div>`).join('')}
+    <div class="row" style="gap:8px;margin-top:10px"><button class="btn sm ghost" data-act="rCancel">Cancelar</button><button class="btn sm" data-act="rSave" style="flex:1">Guardar ${items.filter(x => x.on).length} ${mode === 'import' ? 'movimientos' : items.filter(x => x.on).length === 1 ? 'gasto' : 'gastos'} · ${money(sum(items.filter(x => x.on).map(x => toGBP(x.amount, x.cur))), 'GBP', true)}</button></div></div>`;
+}
+function handle(text) {
+  const t = text.trim(); if (!t) return;
+  me(t);
+  const n = norm(t);
+  // Correcciones: "Sainsbury's es comida", "X significa ocio", "X va a viajes"
+  const cm = t.match(/^(.+?)\s+(?:es|son|significa|significan|va a|van a|=|->|→|cuenta como|ponlo en|en)\s+(.+)$/i);
+  if (cm && !/\d/.test(cm[1]) && !/\d/.test(cm[2])) {
+    const target = resolveTarget(cm[2]);
+    if (target) {
+      const key = merchantKey(cm[1]) || norm(cm[1]);
+      (S.rules ||= {})[key] = target;
+      let moved = 0;
+      if (target[0] !== 'x') S.tx.forEach(x => { if (!x.fund && !x.adj && norm(x.desc).includes(key)) { const [k, id] = target.split(':'); if (k === 'b' && x.cat !== id) { x.cat = id; moved++; } } });
+      if (pending) pending.items.forEach(it => { if (norm(it.desc).includes(key)) { it.t = target; it.sure = true; } });
+      save();
+      say(`¡Apuntado! A partir de ahora <b>${esc(cm[1].trim())}</b> → <b>${esc(targetName(target))}</b>.${moved ? ` He corregido también ${moved} movimiento${moved > 1 ? 's' : ''} que ya tenías.` : ''}`);
+      if (pending) say(itemsCard(pending.items, pending.mode), {card:true});
+      return;
+    }
+  }
+  if (/^(olvida|borra la regla( de)?)\s+/i.test(t)) { const k = merchantKey(t.replace(/^(olvida|borra la regla( de)?)\s+/i, '')); if (S.rules?.[k]) { delete S.rules[k]; save(); say(`Olvidado: ya no sé qué es <b>${esc(k)}</b>.`); } else say('No tenía ninguna regla con ese nombre.'); return; }
+  if (/^(deshacer|deshaz|borra lo ultimo|borra lo último)/i.test(n)) { if (lastBatch?.length) { lastBatch.forEach(id => { const x = S.tx.find(y => y.id === id); if (x) undoFundEffect(x); }); S.tx = S.tx.filter(x => !lastBatch.includes(x.id)); save(); say(`Hecho, he borrado los ${lastBatch.length} últimos.`); lastBatch = null; } else say('No hay nada reciente que deshacer.'); return; }
+  if (/(cuanto|que) me queda|cuanto llevo|como voy/.test(n)) { const pr = projection(curKey()); say(`Te quedan <b>${money(Math.max(0, pr.est - pr.spent))}</b> de gasto variable hasta el día ${PD()}.<br>${pr.rows.map(r => `${esc(r.b.name)}: ${money(Math.max(0, r.est - r.spent))}`).join(' · ')}`); return; }
+  if (/^(reglas|que sabes|lo que sabes)/.test(n)) { const R = Object.entries(S.rules || {}); say(R.length ? 'Esto es lo que me has enseñado:<br>' + R.map(([k, v]) => `<b>${esc(k)}</b> → ${esc(targetName(v))}`).join('<br>') : 'Aún no me has enseñado nada. Dime por ejemplo "Sainsbury\'s es comida".'); return; }
+  if (/^(ayuda|help|que puedes hacer)/.test(n)) { say('Puedo:<br>• Apuntar gastos: "café 3,40", "cena 45 el viernes y taxi 12"<br>• Leer tu extracto CSV de Monzo o Revolut sin duplicar nada<br>• Aprender: "Sainsbury\'s es comida", "Uber va a transporte"<br>• Decirte cuánto te queda: "¿cuánto me queda?"<br>• Deshacer lo último: "deshacer"', {chips:[['Subir extracto', 'pickCSV']]}); return; }
+  const items = parsePhrase(t);
+  if (!items.length) { say('No he encontrado ningún importe. Prueba con algo como <b>"super 23,50"</b> o <b>"copas 30 el sábado"</b>.'); return; }
+  items.forEach(it => { it.dup = !!findDup(it); if (it.dup) it.on = false; });
+  pending = {items, mode:'manual'};
+  const unsure = items.filter(x => !x.t);
+  say(unsure.length ? `Esto es lo que he entendido. No sé dónde va <b>${esc(unsure[0].desc || 'el gasto')}</b>: toca la etiqueta para elegir (y lo recordaré).` : items.some(x => x.dup) ? 'Ojo: hay algo que parece que ya tenías apuntado, lo he dejado sin marcar.' : 'Esto es lo que he entendido:');
+  items.forEach(x => { if (!x.t) x.t = null; });
+  say(itemsCard(items, 'manual'), {card:true});
+}
+function catSheet(i) {
+  const it = pending.items[i];
+  const opts = [...S.budgets.map(b => ['b:' + b.id, b.name]), ...S.funds.map(f => ['f:' + f.id, 'Fondo ' + f.name]), ...(pending.mode === 'import' ? [['x:fixed', 'Gasto fijo (no contar)'], ['x:ignore', 'Ignorar']] : [])];
+  openSheet(`<h2>${esc(it.desc || 'Gasto')}</h2><p class="small mute">${money(it.amount, it.cur, true)} · ${fmtDay(parseYMD(it.date))}</p><div class="chips">${opts.map(([v, l]) => `<button class="chip ${it.t === v ? 'on' : ''}" data-v="${v}">${esc(l)}</button>`).join('')}</div>
+    <label class="row small b"><input type="checkbox" id="rem" checked style="width:20px;height:20px;accent-color:var(--brand)"> Recordarlo para la próxima vez</label>`, sh => {
+    $$('[data-v]', sh).forEach(b => b.onclick = () => {
+      const v = b.dataset.v, key = merchantKey(it.desc);
+      if ($('#rem', sh).checked && key) { (S.rules ||= {})[key] = v; save(); pending.items.forEach(o => { if (merchantKey(o.desc) === key) { o.t = v; o.sure = true; } }); }
+      it.t = v; it.sure = true; closeSheet();
+      if (v[0] === 'x') it.on = false;
+      refreshCard(); if (key && $('#rem', sh).checked) toast(`Aprendido: ${it.desc} → ${targetName(v)}`);
+    });
+  });
+}
+function refreshCard() { const last = [...CHAT].reverse().find(m => m.card); if (last && pending) last.html = itemsCard(pending.items, pending.mode); render(); }
+function savePending() {
+  if (!pending) return;
+  const its = pending.items.filter(x => x.on && x.t && x.t[0] !== 'x');
+  if (pending.items.some(x => x.on && !x.t)) { toast('Elige la categoría de los que tienen ¿?'); return; }
+  const ids = [];
+  for (const it of its) {
+    const [k, id] = it.t.split(':');
+    const t = {id:uid(), date:it.date, ts:Date.now(), amount:it.amount, cur:it.cur, cat:k === 'b' ? id : null, fund:k === 'f' ? id : null, desc:it.desc, via:'ramon', bid:it.bid};
+    applyFundEffect(t); S.tx.push(t); ids.push(t.id);
+  }
+  if (pending.mode === 'import') { S.imported = [...(S.imported || []), ...pending.items.map(x => x.bid).filter(Boolean), ...(pending.seen || [])].slice(-3000); S.weeks[weekKey(today())] = true; }
+  lastBatch = ids;
+  const tot = sum(its.map(x => toGBP(x.amount, x.cur)));
+  const last = [...CHAT].reverse().find(m => m.card); if (last) { last.card = false; last.html = `<div class="rcard done">${icon('check')} Guardado: ${its.length} ${its.length === 1 ? 'gasto' : 'gastos'} · ${money(tot, 'GBP', true)}</div>`; }
+  pending = null; save();
+  const pr = projection(curKey());
+  say(`¡Hecho! ${pr.est - pr.spent >= 0 ? `Te quedan <b>${money(pr.est - pr.spent)}</b> hasta el día de cobro.` : `Vas <b>${money(pr.spent - pr.est)}</b> por encima del presupuesto del mes.`} Si me equivoqué, di "deshacer".`);
+  render();
+}
+async function importFile(file) {
+  const text = await file.text();
+  me('Extracto: ' + file.name);
+  const st = readStatement(text);
+  if (!st) { say('No he podido leer ese archivo. Necesito el <b>CSV</b>: en Monzo, Gastos → Exportar → CSV; en Revolut, Cuenta → Extracto → Excel/CSV.'); render(); return; }
+  const p = planImport(st);
+  const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+  const extra = [p.dups && pl(p.dups, 'que ya tenías apuntado', 'que ya tenías apuntados'), p.fixed && pl(p.fixed, 'gasto fijo', 'gastos fijos'), p.transfers && pl(p.transfers, 'traspaso', 'traspasos'), p.already && pl(p.already, 'ya importado', 'ya importados'), p.income && pl(p.income, 'ingreso', 'ingresos')].filter(Boolean);
+  if (!p.items.length) { say(`He leído el extracto de ${p.bank}: no hay nada nuevo que apuntar${extra.length ? ' (' + extra.join(', ') + ')' : ''}.`); S.imported = [...(S.imported || []), ...st.rows.map(r => r.bid)].slice(-3000); S.weeks[weekKey(today())] = true; save(); render(); return; }
+  pending = {items:p.items, mode:'import', seen:st.rows.map(r => r.bid)};
+  const unsure = p.items.filter(x => !x.sure).length;
+  say(`Extracto de <b>${p.bank}</b>: ${pl(p.items.length, 'gasto nuevo', 'gastos nuevos')}.${extra.length ? ' He descartado: ' + extra.join(', ') + '.' : ''}${unsure ? ` Hay ${unsure} que he clasificado por intuición (en naranja): tócalos para corregir, o dime por ejemplo "Sainsbury's es comida".` : ''}`);
+  say(itemsCard(p.items, 'import'), {card:true});
+  render();
+}
+let rec = null;
+function startVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast('Tu navegador no permite dictado aquí'); return; }
+  if (rec) { rec.stop(); return; }
+  rec = new SR(); rec.lang = 'es-ES'; rec.interimResults = true; rec.maxAlternatives = 1;
+  const inp = $('#rIn'), mic = $('#rMic'); mic.classList.add('on');
+  rec.onresult = e => { const r = [...e.results].map(x => x[0].transcript).join(' '); inp.value = r; if (e.results[e.results.length - 1].isFinal) { rec.stop(); } };
+  rec.onend = () => { mic?.classList.remove('on'); const v = inp.value.trim(); rec = null; if (v) { inp.value = ''; handle(v); render(); } };
+  rec.onerror = () => { mic?.classList.remove('on'); rec = null; toast('No te he oído bien'); };
+  rec.start();
+}
+V.ramon = () => {
+  if (!CHAT.length) greet();
+  return `<section class="view rview">
+  <div class="rhero">${RAMON_SVG(84)}<div><h1 class="page-title" style="margin:0">Ramón</h1><p class="page-sub" style="margin:0">Tu asistente de gastos. Todo se procesa en tu móvil.</p></div></div>
+  <div class="rchat" id="rChat">${CHAT.map(m => m.who === 'u' ? `<div class="bub me">${m.html}</div>` : `<div class="rmsg">${RAMON_HEAD(32)}<div class="bub ${m.card ? 'cardb' : ''}">${m.html}${m.chips ? `<div class="chips" style="margin-top:8px">${m.chips.map(([l, a]) => `<button class="chip" data-act="${a === 'pickCSV' ? 'rCSV' : 'rFocus'}">${esc(l)}</button>`).join('')}</div>` : ''}</div></div>`).join('')}</div>
+  <div class="chips rquick"><button class="chip" data-act="rCSV">${icon('receipt')} Subir extracto</button><button class="chip" data-act="rAsk" data-arg="¿Cuánto me queda?">¿Cuánto me queda?</button><button class="chip" data-act="rAsk" data-arg="ayuda">Ayuda</button></div>
+  <form class="rbar" id="rForm"><input class="inp" id="rIn" placeholder="Ej.: cena 45 el viernes" autocomplete="off" enterkeyhint="send"><button type="button" class="icon-btn" id="rMic" data-act="rMic" aria-label="Hablar">${icon('mic')}</button><button class="icon-btn send" aria-label="Enviar">${icon('send')}</button></form>
+  <input type="file" id="rFile" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel" hidden multiple>
+</section>`;
+};
+function afterRamon(r) {
+  if (r !== 'ramon') return;
+  const ch = $('#rChat'); if (ch) requestAnimationFrame(() => { const last = ch.lastElementChild; if (last) last.scrollIntoView({block:'end'}); window.scrollTo(0, document.body.scrollHeight); });
+  $('#rForm').onsubmit = e => { e.preventDefault(); const v = $('#rIn').value; $('#rIn').value = ''; handle(v); render(); setTimeout(() => $('#rIn')?.focus(), 50); };
+  $('#rFile').onchange = async e => { for (const f of e.target.files) await importFile(f); e.target.value = ''; };
+}
+Object.assign(ACT, {
+  rCSV: () => $('#rFile')?.click(),
+  rFocus: () => $('#rIn')?.focus(),
+  rMic: () => startVoice(),
+  rAsk: el => { handle(el.dataset.arg); render(); },
+  rToggle: el => { const it = pending?.items[+el.dataset.arg]; if (it) { it.on = !it.on; refreshCard(); } },
+  rCat: el => { if (pending) catSheet(+el.dataset.arg); },
+  rCancel: () => { const last = [...CHAT].reverse().find(m => m.card); if (last) { last.card = false; last.html = '<span class="mute">Cancelado.</span>'; } pending = null; render(); },
+  rSave: () => savePending(),
+});
+
 /* ---------- Arranque ---------- */
 if (!checkPlanLink()) {
   if (route() === 'nuevo') { history.replaceState(null, '', '#inicio'); render(); if (S.settings.ready) txSheet(); }
+  else if (route() === 'cobro' || route() === 'cierre') { const a = route(); history.replaceState(null, '', '#revision'); render(); if (S.settings.ready) a === 'cobro' ? startCycleSheet() : closeSheetCycle(pendingCloses()[0] || curKey()); }
   else render();
 }
+$('#ramonBtn').innerHTML = RAMON_HEAD(42);
 if (S.lock?.on) showLock();
 setTimeout(() => $('#splash').classList.add('out'), 350);
 setTimeout(() => $('#splash').remove(), 800);

@@ -3,9 +3,9 @@ import webpush from 'web-push';
 const PUBLIC_KEY = 'BBP-CB45XGe7O9Vu2hL5ytviB8jeTrU5N47zjC5VJpP_xPsRNe-udRzusYTWF_1IsfCOhKOYap5xOV-3coGuYBQ';
 const APP = 'https://ramonln03.github.io/ramoney/';
 const MSG = {
-  sunday: {title: 'Revisión del domingo', body: 'Dos minutos: apunta lo que has gastado esta semana.', url: APP + '#revision', tag: 'sunday'},
-  close: {title: 'Mañana cobras', body: 'Cierra el mes: confirma lo que has gastado y el plan se reajusta.', url: APP + '#revision', tag: 'close'},
-  payday: {title: 'Día de cobro', body: 'Confirma tu nómina y reparte el dinero entre tus fondos.', url: APP + '#revision', tag: 'payday'},
+  sunday: {title: 'Revisión del domingo', body: 'Ramón te espera: súbele los extractos de la semana y lo cuadra todo.', url: APP + '#ramon', tag: 'sunday'},
+  close: {title: 'Mañana cobras', body: 'Cierra el mes: confirma lo que has gastado y el plan se reajusta.', url: APP + '#cierre', tag: 'close'},
+  payday: {title: 'Día de cobro', body: 'Confirma tu nómina y reparte el dinero entre tus fondos.', url: APP + '#cobro', tag: 'payday'},
 };
 const RULES = {
   '7 14 * * 0': ['sunday', true], '7 15 * * 0': ['sunday', false],
