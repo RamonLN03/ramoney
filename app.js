@@ -58,6 +58,7 @@ const IC = {
   receipt:'<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h4"/>',
   sim:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
   gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+  lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   trash:'<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
 };
 const icon = (k, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">${IC[k] || IC.other}</svg>`;
@@ -307,6 +308,7 @@ function insights() {
   const lei = budget('leisure');
   if (lei && lei.est > 300) L.push({tone:'info', icon:'leisure', title:'Idea para recortar ocio', body:`Tu ocio es ${money(lei.est)} al mes. Bajar 20 £ por semana son ${money(20 * 52)} más al año para tus fondos, sin dejar de salir.`});
   extraInsights(L);
+  extraInsights2(L);
   const order = {bad:0, warn:1, info:3, good:2};
   return L.sort((a, b) => order[a.tone] - order[b.tone]);
 }
@@ -416,6 +418,7 @@ V.welcome = () => `<section class="view welcome">
 </section>`;
 
 V.inicio = () => {
+  try { snapNW(); } catch (e) {}
   const key = curKey(), pr = projection(key), t = today();
   const left = pr.est - pr.spent, dl = cycleDaysLeft(key);
   const [, cEnd] = cycleRange(key);
@@ -1485,12 +1488,18 @@ function paperPosSheet(sym) {
 
 /* ---------- Menú Más ---------- */
 function moreSheet() {
-  const items = [['tickets', 'receipt', 'Tickets y garantías', 'Foto, gasto automático y plazos'], ['simulador', 'sim', 'Simulador', '¿Y si cambia el alquiler o llega el bonus?'], ['viajes', 'travel', 'Viajes', 'Vuelos a España y cuándo comprar'], ['practica', 'invest', 'Bolsa de práctica', 'Invierte RaPoints a precios reales'], ['copia', 'save', 'Copia cifrada', 'Guárdala en Google Drive'], ['ajustes', 'gear', 'Ajustes', 'Nómina, plan y datos']];
-  openSheet(`<h2>Más</h2><div class="tiles">${items.map(([r, ic, t, s]) => `<button class="tile" data-go="${r}"><span class="swatch" style="background:var(--brand-soft);color:var(--brand-ink)">${icon(ic)}</span><b>${t}</b><span class="xs mute">${s}</span></button>`).join('')}</div>`);
+  const G = [
+    ['Herramientas', [['tickets', 'receipt', 'Tickets y garantías', 'Foto, gasto automático y plazos'], ['simulador', 'sim', 'Simulador', '¿Y si cambia el alquiler o llega el bonus?'], ['viajes', 'travel', 'Viajes', 'Vuelos a España y cuándo comprar'], ['practica', 'invest', 'Bolsa de práctica', 'Invierte RaPoints a precios reales']]],
+    ['Tu dinero', [['patrimonio', 'save', 'Patrimonio', 'Libras y euros en una cifra'], ['resumen', 'cal', 'Resumen anual', 'Tu año en números'], ['intereses', 'bulb', 'Intereses', 'Compara tu cuenta de ahorro'], ['pension', 'buffer', 'Pensión', 'Aportaciones y proyección']]],
+    ['Reino Unido', [['nomina', 'check', 'Comprobar nómina', 'Código fiscal e impuestos'], ['isa', 'invest', 'ISA', 'Tu límite de 20.000 £'], ['credito', 'sub', 'Historial de crédito', 'Pasos para construirlo']]],
+    ['App', [['seguridad', 'lock', 'Bloqueo', 'Huella o PIN'], ['copia', 'save', 'Copia cifrada', 'Guárdala en Google Drive'], ['ajustes', 'gear', 'Ajustes', 'Nómina, plan y datos']]],
+  ];
+  openSheet(`<h2>Más</h2>${G.map(([g, items]) => `<div class="small b mute" style="margin-bottom:-4px">${g}</div><div class="tiles">${items.map(([r, ic, t, s]) => `<button class="tile" data-go="${r}"><span class="swatch" style="background:var(--brand-soft);color:var(--brand-ink)">${icon(ic)}</span><b>${t}</b><span class="xs mute">${s}</span></button>`).join('')}</div>`).join('')}`);
 }
 
 /* ---------- Extras: render y acciones ---------- */
 function afterExtra(r) {
+  afterExtra2(r);
   if (r === 'tickets') fillImgs();
   if (r === 'simulador') {
     const base = simForecast(null), sc = simForecast(SIM);
@@ -1538,11 +1547,344 @@ Object.assign(ACT, {
   paperReset: () => confirmSheet('¿Empezar de nuevo?', 'Se borra tu cartera de práctica y vuelves a tener 10.000 RaPoints.', 'Empezar de nuevo', () => { S.paper = null; PAPER(); save(); render(); }, true),
 });
 
+/* ========== Primer año en Reino Unido ========== */
+const TY = (d = today()) => (d.getMonth() > 3 || (d.getMonth() === 3 && d.getDate() >= 6)) ? d.getFullYear() : d.getFullYear() - 1;
+const tyEnd = ty => new Date(ty + 1, 3, 5);
+const tyLabel = ty => `${ty}/${String(ty + 1).slice(2)}`;
+
+/* ---------- Comprobador de nómina ---------- */
+function taxCodeInfo(code) {
+  const c = String(code || '').toUpperCase().replace(/\s+/g, '');
+  if (!c) return null;
+  const emerg = /(W1|M1|X)$/.test(c), base = c.replace(/(W1|M1|X)$/, '');
+  if (base === '1257L' && !emerg) return {tone:'good', title:'Código fiscal correcto', body:'1257L es el código estándar: te da la exención completa de 12.570 £ al año, calculada de forma acumulada.'};
+  if (base === '1257L' && emerg) return {tone:'warn', title:'Código de emergencia (1257L ' + c.slice(5) + ')', body:'Hacienda aún no tiene tus datos completos y cada mes se calcula por separado. No pierdes dinero a largo plazo, pero los primeros meses no recuperas la exención acumulada. Entra en tu cuenta de HMRC (Personal Tax Account) y confirma que este es tu único trabajo.'};
+  if (base === 'BR') return {tone:'bad', title:'Código BR: pagas 20 % desde la primera libra', body:'Se usa cuando Hacienda cree que tienes otro trabajo. Si este es tu único empleo, llama a HMRC o actualízalo en tu Personal Tax Account: te devolverán lo pagado de más.'};
+  if (base === '0T') return {tone:'bad', title:'Código 0T: sin exención', body:'No se te aplica la exención de 12.570 £. Suele pasar cuando falta el P45 o la lista de nuevo empleado. Pide a RR. HH. el Starter Checklist o contacta con HMRC.'};
+  if (/^D[01]$/.test(base)) return {tone:'bad', title:'Código ' + base, body:'Todo tu sueldo tributa al ' + (base === 'D0' ? '40 %' : '45 %') + '. Es casi seguro un error para tu caso: contacta con HMRC.'};
+  if (/^K\d+/.test(base)) return {tone:'warn', title:'Código K', body:'Significa que Hacienda te suma ingresos (por ejemplo, beneficios en especie o deudas). Revisa en tu Personal Tax Account de dónde sale.'};
+  const m = base.match(/^(\d+)[LMNT]$/);
+  if (m) { const allow = +m[1] * 10; return {tone:allow < 12570 ? 'warn' : 'info', title:`Código ${base}: exención de ${money(allow)}`, body:allow < 12570 ? 'Es menor que la estándar (12.570 £). Puede ser por beneficios en especie o un ajuste de años anteriores. Compruébalo en tu Personal Tax Account.' : 'Exención superior a la estándar, por ejemplo por Marriage Allowance o gastos de trabajo.'}; }
+  return {tone:'warn', title:'Código poco habitual', body:'No lo reconozco. Compruébalo en tu Personal Tax Account de HMRC.'};
+}
+let slipKey = null;
+V.nomina = () => {
+  const key = slipKey || planKey(), e = payslip(key), saved = S.payslips?.[key] || {};
+  const opts = Array.from({length: 6}, (_, i) => addKey(planKey(), i - 3)).filter(k => !S.settings.firstPay || k >= S.settings.firstPay);
+  return `<section class="view">
+  <div><h1 class="page-title">Comprobador de nómina</h1><p class="page-sub">Copia las cifras de tu payslip y te digo si todo cuadra. En el primer año los errores son habituales.</p></div>
+  <div class="card" style="display:grid;gap:12px">
+    <label class="f">Nómina de<select class="inp" id="slK">${opts.map(k => `<option value="${k}" ${k === key ? 'selected' : ''}>${keyLabel(k)}${S.payslips?.[k] ? ' ✓' : ''}</option>`).join('')}</select></label>
+    <div class="grid2"><label class="f">Bruto (Gross pay)<input class="inp num" inputmode="decimal" data-sl="gross" value="${esc(saved.gross ?? '')}" placeholder="${round2(e.gross)}"></label><label class="f">Código fiscal<input class="inp" data-sl="code" value="${esc(saved.code ?? '')}" placeholder="1257L" autocapitalize="characters"></label></div>
+    <div class="grid2"><label class="f">Impuesto (PAYE / Tax)<input class="inp num" inputmode="decimal" data-sl="tax" value="${esc(saved.tax ?? '')}" placeholder="${round2(e.tax)}"></label><label class="f">National Insurance<input class="inp num" inputmode="decimal" data-sl="ni" value="${esc(saved.ni ?? '')}" placeholder="${round2(e.ni)}"></label></div>
+    <div class="grid2"><label class="f">Pensión (tu parte)<input class="inp num" inputmode="decimal" data-sl="pension" value="${esc(saved.pension ?? '')}" placeholder="${round2(e.pension)}"></label><label class="f">Neto (Net pay)<input class="inp num" inputmode="decimal" data-sl="net" value="${esc(saved.net ?? '')}" placeholder="${round2(e.net)}"></label></div>
+    <button class="btn" data-act="checkSlip">Comprobar</button>
+  </div>
+  <div id="slRes" style="display:grid;gap:10px">${saved.gross != null ? slipResult(key, saved) : ''}</div>
+  <p class="xs mute">El cálculo esperado usa el código 1257L acumulado, la pensión de auto-enrolment sobre ingresos cualificados y tus ingresos previos de este año fiscal. Diferencias de 1 o 2 libras son normales por redondeos.</p>
+</section>`;
+};
+function slipResult(key, s) {
+  const e = payslip(key), rows = [['Bruto', 'gross'], ['Impuesto', 'tax'], ['National Insurance', 'ni'], ['Pensión', 'pension'], ['Neto', 'net']];
+  const ci = taxCodeInfo(s.code);
+  const diffs = rows.map(([l, k]) => ({l, k, real:+s[k] || 0, exp:e[k], d:(+s[k] || 0) - e[k]}));
+  const bad = diffs.filter(x => s[x.k] !== '' && s[x.k] != null && Math.abs(x.d) > 3);
+  const taxOver = diffs.find(x => x.k === 'tax').d;
+  return `${ci ? insightHTML({tone:ci.tone, icon:ci.tone === 'good' ? 'check' : 'alert', title:ci.title, body:ci.body}) : ''}
+  <div class="card scroll"><table class="t"><thead><tr><th></th><th>Tu nómina</th><th>Esperado</th><th>Diferencia</th></tr></thead><tbody>${diffs.map(x => `<tr><td>${x.l}</td><td>${money(x.real, 'GBP', true)}</td><td>${money(x.exp, 'GBP', true)}</td><td class="${Math.abs(x.d) > 3 ? (x.k === 'net' || x.k === 'gross' ? (x.d < 0 ? 'neg' : 'pos') : (x.d > 0 ? 'neg' : 'pos')) : 'mute'} b">${Math.abs(x.d) <= 3 ? '✓' : (x.d > 0 ? '+' : '') + money(x.d, 'GBP', true)}</td></tr>`).join('')}</tbody></table></div>
+  ${bad.length ? insightHTML({tone:taxOver > 3 ? 'bad' : 'warn', icon:'alert', title:taxOver > 3 ? `Pagas ${money(taxOver, 'GBP', true)} más de impuesto de lo esperado` : 'Hay diferencias con lo esperado', body:taxOver > 3 ? 'Lo más habitual en el primer cobro es un código de emergencia o que no se usó tu P45/Starter Checklist. Si el código no es 1257L, revísalo en tu Personal Tax Account de HMRC: lo pagado de más se devuelve solo en las siguientes nóminas cuando se corrige.' : 'Puede deberse a días extra, horas, beneficios o un porcentaje de pensión distinto. Si no lo entiendes, pregunta a RR. HH.'}) : insightHTML({tone:'good', icon:'check', title:'Tu nómina cuadra', body:'Impuesto, NI y pensión coinciden con lo esperado.'})}
+  ${s.net && S.cycles[key]?.income == null ? `<button class="btn ghost" data-act="slipUse" data-arg="${key}">Usar ${money(+s.net, 'GBP', true)} como cobro de ${keyLabel(key)}</button>` : ''}`;
+}
+
+/* ---------- ISA ---------- */
+V.isa = () => {
+  const ty = TY(), end = tyEnd(ty), lim = 20000;
+  const list = (S.isa ||= []).filter(x => TY(parseYMD(x.date)) === ty);
+  const used = sum(list.map(x => +x.amount)), left = Math.max(0, lim - used), days = dayDiff(today(), end);
+  const inv = fund('inversion');
+  return `<section class="view">
+  <div><h1 class="page-title">ISA</h1><p class="page-sub">Hasta 20.000 £ al año que no pagan impuestos ni por intereses, ni por dividendos, ni por ganancias.</p></div>
+  <div class="card goal">
+    <div class="ring">${ring(used / lim, 'var(--brand)')}<b class="num" style="font-size:16px">${pct(used / lim * 100)}</b></div>
+    <div style="display:grid;gap:4px"><div class="small mute b">Año fiscal ${tyLabel(ty)}</div><div class="amount num">${money(used)} <span class="small mute">de ${money(lim)}</span></div><div class="small">Te quedan <b>${money(left)}</b> y <b>${days} días</b> (hasta el 5 de abril).</div></div>
+  </div>
+  <button class="btn" data-act="isaAdd">Apuntar aportación</button>
+  ${list.length ? `<div class="card list" style="padding-block:4px">${list.slice().reverse().map(x => `<div class="item"><span class="swatch" style="background:${x.type === 'cash' ? 'var(--good)' : 'var(--brand)'}">${icon(x.type === 'cash' ? 'save' : 'invest')}</span><div class="grow"><div class="t">${x.type === 'cash' ? 'Cash ISA' : 'Stocks and Shares ISA'}</div><div class="s">${fmtDay(parseYMD(x.date))}${x.note ? ' · ' + esc(x.note) : ''}</div></div><div class="v num">${money(x.amount)}</div><button class="icon-btn" style="width:36px;height:36px" data-act="isaDel" data-arg="${x.id}" aria-label="Eliminar">${icon('trash')}</button></div>`).join('')}</div>` : ''}
+  <div class="card" style="display:grid;gap:8px">
+    <div class="b">Cómo usarlo en tu plan</div>
+    <p class="small mute">Cuando completes el colchón, abre un <b>Stocks and Shares ISA</b> (por ejemplo en Vanguard, Trading 212 o InvestEngine) y haz ahí la aportación mensual de tu fondo Inversión${inv?.alloc ? ` (${money(inv.alloc)} al mes ahora, más con el plan B)` : ''}. Un fondo indexado global de bajo coste es la opción sencilla.</p>
+    <p class="small mute">Si tu colchón supera lo que cubre el ahorro sin impuestos (tus primeras 1.000 £ de intereses al año no tributan), un <b>Cash ISA</b> evita pagar impuestos por los intereses.</p>
+    <p class="small mute">El límite no se acumula: lo que no uses antes del 5 de abril se pierde ese año.</p>
+  </div>
+</section>`;
+};
+function isaSheet() {
+  openSheet(`<h2>Aportación al ISA</h2>
+    <div class="seg"><button data-t="ss" class="on">Stocks and Shares</button><button data-t="cash">Cash ISA</button></div>
+    <div class="grid2"><label class="f">Importe (£)<input class="inp num" id="ia" inputmode="decimal"></label><label class="f">Fecha<input class="inp" type="date" id="id" value="${ymd(today())}"></label></div>
+    <label class="f">Nota<input class="inp" id="in" placeholder="Vanguard, Trading 212…"></label>
+<p class="xs mute">Solo lleva la cuenta del límite. El dinero sigue contando en tu fondo de Inversión o Ahorro.</p>
+    <button class="btn" id="ok">Guardar</button>`, sh => {
+    let type = 'ss';
+    $$('[data-t]', sh).forEach(b => b.onclick = () => { type = b.dataset.t; $$('[data-t]', sh).forEach(x => x.classList.toggle('on', x === b)); });
+    $('#ok', sh).onclick = () => {
+      const a = parseNum($('#ia', sh).value); if (!a) { toast('Escribe un importe'); return; }
+      (S.isa ||= []).push({id:uid(), date:$('#id', sh).value || ymd(today()), amount:a, type, note:$('#in', sh).value.trim()});
+      save(); closeSheet(); render(); toast('Aportación apuntada');
+    };
+  });
+}
+
+/* ---------- Pensión ---------- */
+const PEN = () => (S.pension ||= {pot:0, potDate:'', employerPct:3, age:25, retire:68, growth:4, extraPct:0});
+function pensionMonthly(extraPct = 0) {
+  const g = (+S.settings.grossAnnual || 0) / 12, q = Math.max(0, Math.min(g, TAX.qeU / 12) - TAX.qeL / 12), P = PEN();
+  const you = ((+S.settings.pensionPct || 0) + extraPct) / 100 * q, emp = (+P.employerPct || 0) / 100 * q;
+  return {you, emp, total:you + emp, netCost:you * .8};
+}
+function pensionProjection(extraPct = 0) {
+  const P = PEN(), m = pensionMonthly(extraPct), years = Math.max(1, (+P.retire || 68) - (+P.age || 25));
+  const r = Math.pow(1 + (+P.growth || 4) / 100, 1 / 12);
+  let pot = estPot(), out = [];
+  for (let y = 0; y <= years; y++) { out.push(pot); for (let i = 0; i < 12; i++) pot = pot * r + m.total; }
+  return out;
+}
+function estPot() {
+  const P = PEN(); if (P.potDate) { const mths = Math.max(0, Math.round(dayDiff(parseYMD(P.potDate), today()) / 30.4)); return +P.pot + mths * pensionMonthly().total; }
+  const fp = S.settings.firstPay; if (!fp) return +P.pot || 0;
+  let n = 0, k = fp; while (k <= curKey() && n < 600) { if (S.cycles[k]?.income != null || k < curKey()) n++; k = addKey(k, 1); }
+  return (+P.pot || 0) + n * pensionMonthly().total;
+}
+let penExtra = 0;
+V.pension = () => {
+  const P = PEN(), m = pensionMonthly(), base = pensionProjection(0), alt = pensionProjection(penExtra), mx = pensionMonthly(penExtra);
+  const yrs = base.length - 1;
+  return `<section class="view">
+  <div><h1 class="page-title">Pensión</h1><p class="page-sub">Tu plan de empresa (auto-enrolment). Es dinero tuyo, con aportación extra de la empresa y desgravación fiscal.</p></div>
+  <div class="kpis"><div class="kpi"><span>Aportas tú</span><b class="num">${money(m.you)}/mes</b></div><div class="kpi"><span>Aporta la empresa</span><b class="num">${money(m.emp)}/mes</b></div><div class="kpi"><span>Bote estimado</span><b class="num">${money(estPot())}</b></div></div>
+  <div class="card" style="display:grid;gap:12px">
+    <div class="row between"><div><div class="b">A los ${esc(P.retire)} años</div><div class="xs mute">En dinero de hoy (rentabilidad real del ${esc(P.growth)} %)</div></div><div class="amount num">${money(base[yrs])}</div></div>
+    <div class="chart" id="penChart"></div>
+    <label class="f">Si aportas un ${penExtra} % más: <b style="color:var(--ink)">${money(alt[yrs])}</b> (+${money(alt[yrs] - base[yrs])})<input type="range" min="0" max="10" step="1" value="${penExtra}" id="penX"></label>
+    <p class="small mute">Te costaría ${money(mx.netCost - m.netCost)} al mes de tu neto, porque Hacienda pone el 20 %. Como estás justo en el límite del tramo del 40 % (50.270 £), si te suben el sueldo o cobras el bonus, aportar más a la pensión te ahorra un 40 %.</p>
+  </div>
+  <div class="card" style="display:grid;gap:12px">
+    <div class="b">Tus datos</div>
+    <div class="grid2"><label class="f">Tu edad<input class="inp num" inputmode="numeric" data-pen="age" value="${esc(P.age)}"></label><label class="f">Edad de jubilación<input class="inp num" inputmode="numeric" data-pen="retire" value="${esc(P.retire)}"></label></div>
+    <div class="grid2"><label class="f">Aporta la empresa (%)<input class="inp num" inputmode="decimal" data-pen="employerPct" value="${esc(P.employerPct)}"></label><label class="f">Rentabilidad real (%)<input class="inp num" inputmode="decimal" data-pen="growth" value="${esc(P.growth)}"></label></div>
+    <div class="grid2"><label class="f">Saldo real del plan (£)<input class="inp num" inputmode="decimal" data-pen="pot" value="${esc(P.pot || '')}" placeholder="Opcional"></label><label class="f">Fecha del saldo<input class="inp" type="date" data-pen="potDate" value="${esc(P.potDate)}"></label></div>
+    <p class="xs mute">El mínimo legal es un 5 % tuyo y un 3 % de la empresa sobre tus ingresos entre 6.240 £ y 50.270 £. Mira en tu contrato o en la web del plan cuánto pone tu empresa: algunas igualan aportaciones extra. Cuando te den acceso al plan, pon aquí el saldo real.</p>
+  </div>
+</section>`;
+};
+
+/* ---------- Intereses del ahorro ---------- */
+const RATES_DEFAULT = {checked:'2026-12-01', list:[
+  {id:'monzo', name:'Monzo Instant Access (tu cuenta)', aer:2.80, note:'3,80 % con plan de pago'},
+  {id:'chip', name:'Chip Instant Access', aer:4.57, note:''},
+  {id:'zopa', name:'Zopa Smart Saver', aer:4.56, note:''},
+  {id:'chase', name:'Chase Saver (con bonus)', aer:4.75, note:'el bonus caduca a los 12 meses'},
+  {id:'revolut', name:'Revolut Instant Access', aer:5.25, note:'comprueba el tipo de tu plan Plus'},
+  {id:'t212', name:'Trading 212 Cash ISA', aer:4.90, note:'sin impuestos, cuenta como ISA'},
+]};
+V.intereses = () => {
+  const R = (S.rates ||= JSON.parse(JSON.stringify(RATES_DEFAULT)));
+  const bal = sum(S.funds.filter(f => f.cur === 'GBP' && f.kind !== 'spend').map(f => +f.balance)) || 0;
+  const fc = forecast(12), avg = (bal + (sum(['ahorro', 'margen'].map(id => fc.series[id]?.[11] || 0)))) / 2;
+  const cur = R.list.find(x => x.id === (R.current || 'monzo')) || R.list[0];
+  const rows = R.list.map(x => ({...x, yr:avg * x.aer / 100})).sort((a, b) => b.aer - a.aer);
+  const best = rows[0];
+  return `<section class="view">
+  <div><h1 class="page-title">Intereses de tu ahorro</h1><p class="page-sub">Lo que te da tu colchón en Monzo frente a otras cuentas de acceso inmediato.</p></div>
+  <div class="hero"><div class="label">Con tu saldo medio previsto de ${money(avg)} este año</div><div class="big num">+${money(best.yr - avg * cur.aer / 100)}</div><div class="label">más al año en ${esc(best.name)} que en ${esc(cur.name)}</div></div>
+  <div class="card list" style="padding-block:4px">${rows.map(x => `<button class="item" data-act="rateCur" data-arg="${x.id}"><div class="grow"><div class="t">${esc(x.name)}${x.id === cur.id ? ' <span class="status info" style="margin-left:4px;background:var(--brand-soft);color:var(--brand-ink)">tu cuenta</span>' : ''}</div><div class="s">${esc(x.note)}</div></div><div style="text-align:right"><div class="v num">${NF2.format(x.aer)} %</div><div class="xs mute num">${money(x.yr)}/año</div></div></button>`).join('')}</div>
+  <div class="card" style="display:grid;gap:8px">
+    <div class="b">Antes de mover tu dinero</div>
+    <p class="small mute">Toca una cuenta para marcarla como la tuya. Los tipos son variables: los comprobé el ${fmtDay(parseYMD(R.checked))} en comparadores y pueden haber cambiado. Fíjate en los bonus temporales y los límites de retiradas.</p>
+    <p class="small mute">Con tu sueldo, los primeros 1.000 £ de intereses al año no pagan impuestos (Personal Savings Allowance). Si te pasas, usa un Cash ISA.</p>
+    <p class="small mute">Comprueba que la cuenta esté protegida por el FSCS (hasta 120.000 £ por banco).</p>
+    <button class="btn ghost" data-act="rateEdit">Editar tipos</button>
+  </div>
+</section>`;
+};
+function ratesSheet() {
+  const R = S.rates;
+  openSheet(`<h2>Tipos de interés</h2><div class="list">${R.list.map(x => `<label class="item" style="padding:6px 0"><span class="grow small b">${esc(x.name)}</span><input class="inp num" style="width:100px;min-height:42px;text-align:right" inputmode="decimal" data-r="${x.id}" value="${esc(x.aer)}"><span class="xs mute">%</span></label>`).join('')}</div>
+    <div class="grid2"><input class="inp" id="rn" placeholder="Otra cuenta"><input class="inp num" id="ra" inputmode="decimal" placeholder="% AER"></div>
+    <button class="btn" id="ok">Guardar</button><button class="btn ghost" id="rs">Restaurar tipos de diciembre 2026</button>`, sh => {
+    $('#ok', sh).onclick = () => { $$('[data-r]', sh).forEach(i => { const x = R.list.find(y => y.id === i.dataset.r); x.aer = parseNum(i.value); }); const n = $('#rn', sh).value.trim(); if (n) R.list.push({id:uid(), name:n, aer:parseNum($('#ra', sh).value), note:''}); R.checked = ymd(today()); save(); closeSheet(); render(); };
+    $('#rs', sh).onclick = () => { S.rates = JSON.parse(JSON.stringify(RATES_DEFAULT)); save(); closeSheet(); render(); };
+  });
+}
+
+/* ---------- Patrimonio ---------- */
+function netWorth() {
+  const funds = sum(S.funds.map(fundGBP)), hold = sum(S.holdings.map(h => toGBP((+h.price || 0) * (+h.shares || 0), h.cur))), pen = PEN().includePen ? estPot() : 0;
+  const eur = sum(S.funds.filter(f => f.cur === 'EUR').map(fundGBP));
+  return {total:funds + hold + pen, funds, hold, pen, eur, gbp:funds - eur + hold + pen};
+}
+function snapNW() { const k = ymd(today()).slice(0, 7), v = round2(netWorth().total); S.nw ||= {}; if (S.nw[k] !== v) { S.nw[k] = v; save(); } }
+V.patrimonio = () => {
+  snapNW();
+  const nw = netWorth(), hist = Object.entries(S.nw || {}).sort();
+  const byAcc = S.accounts.map(a => ({a, v:sum(S.funds.filter(f => f.account === a.id).map(fundGBP))}));
+  const prev = hist.length > 1 ? hist[hist.length - 2][1] : null;
+  return `<section class="view">
+  <div><h1 class="page-title">Patrimonio</h1><p class="page-sub">Todo lo que tienes, en libras y euros, en una sola cifra.</p></div>
+  <div class="hero"><div class="label">Patrimonio total</div><div class="big num">${money(nw.total)}</div>${prev != null ? `<div class="label">${nw.total >= prev ? '▲' : '▼'} ${money(Math.abs(nw.total - prev))} respecto al mes pasado</div>` : '<div class="label">Cada mes se guarda una foto para ver la evolución</div>'}</div>
+  ${hist.length > 1 ? '<div class="card"><div class="chart" id="nwChart"></div></div>' : ''}
+  <div class="card" style="display:grid;gap:10px">
+    <div class="b">Por moneda</div>
+    <div style="display:flex;height:14px;border-radius:8px;overflow:hidden;gap:2px"><i style="flex:${Math.max(0, nw.gbp)};background:var(--brand)"></i><i style="flex:${Math.max(0, nw.eur)};background:#E35BB8"></i></div>
+    <div class="row between small"><span><i class="dot" style="display:inline-block;background:var(--brand)"></i> Libras</span><b class="num">${money(nw.gbp)}</b></div>
+    <div class="row between small"><span><i class="dot" style="display:inline-block;background:#E35BB8"></i> Euros (al cambio de hoy)</span><b class="num">${money(nw.eur)}</b></div>
+  </div>
+  <div class="card list" style="padding-block:4px">${byAcc.map(x => `<div class="item"><span class="swatch" style="background:var(--card2);color:var(--ink)">${icon(x.a.cur === 'EUR' ? 'eur' : 'save')}</span><div class="grow"><div class="t">${esc(x.a.name)}</div><div class="s">${esc(x.a.role)}</div></div><div class="v num">${money(x.v)}</div></div>`).join('')}
+    ${nw.hold ? `<div class="item"><span class="swatch" style="background:var(--card2);color:var(--ink)">${icon('invest')}</span><div class="grow"><div class="t">Acciones</div></div><div class="v num">${money(nw.hold)}</div></div>` : ''}
+    <div class="item"><span class="swatch" style="background:var(--card2);color:var(--ink)">${icon('save')}</span><div class="grow"><div class="t">Pensión</div><div class="s">${PEN().includePen ? 'Incluida en el total' : 'No incluida en el total'}</div></div><div class="v num">${money(estPot())}</div>${sw(PEN().includePen, 'togglePenNW', '')}</div>
+  </div>
+</section>`;
+};
+
+/* ---------- Historial de crédito ---------- */
+const CREDIT = [
+  ['roll', 'Apúntate al censo electoral (electoral roll)', 'Es lo que más ayuda al principio. Si eres residente con settled o pre-settled status puedes registrarte en gov.uk/register-to-vote; si no, añade una nota en tu informe explicándolo.'],
+  ['score', 'Consulta tu puntuación gratis', 'ClearScore (Equifax), la app de Experian y Credit Karma (TransUnion). Míralo una vez al mes: consultarlo tú no te perjudica.'],
+  ['card', 'Ten una tarjeta de crédito y úsala poco', 'Una tarjeta "credit builder" o la de tu banco. Paga con ella algo pequeño, como una suscripción, y salda el total cada mes por domiciliación (direct debit).'],
+  ['util', 'Usa menos del 30 % de tu límite', 'Si tu límite es de 500 £, no debas nunca más de 150 £ al cierre del extracto.'],
+  ['dd', 'Pon todo en domiciliación y no falles ningún pago', 'Un solo impago queda 6 años en tu historial.'],
+  ['phone', 'Contrato de móvil o facturas a tu nombre', 'Los contratos al día suman historial.'],
+  ['rent', 'Haz que cuente tu alquiler', 'Servicios como Canopy o CreditLadder reportan tus pagos de alquiler a las agencias de crédito.'],
+  ['few', 'Evita pedir mucho crédito de golpe', 'Cada solicitud deja una "hard search". Usa los eligibility checkers, que no dejan huella.'],
+  ['addr', 'Usa siempre la misma dirección y el mismo nombre', 'En el banco, el trabajo y los contratos, para que las agencias te vinculen bien.'],
+  ['old', 'No cierres tus cuentas más antiguas', 'La antigüedad del historial cuenta: mantén Monzo y Revolut abiertas.'],
+];
+V.credito = () => {
+  const done = (S.credit ||= {}), n = CREDIT.filter(c => done[c[0]]).length;
+  return `<section class="view">
+  <div><h1 class="page-title">Historial de crédito</h1><p class="page-sub">Al llegar a Reino Unido empiezas sin historial. Te hará falta para una hipoteca, un coche o incluso algunos alquileres.</p></div>
+  <div class="card goal"><div class="ring">${ring(n / CREDIT.length, 'var(--good)')}<b class="num">${n}/${CREDIT.length}</b></div><div style="display:grid;gap:4px"><div class="b">Tu progreso</div><div class="small mute">Marca cada paso al completarlo. En 6–12 meses haciendo esto tendrás un buen historial.</div></div></div>
+  <div class="card list" style="padding-block:4px">${CREDIT.map(([id, t, d]) => `<button class="item" data-act="creditToggle" data-arg="${id}" style="align-items:flex-start"><span class="swatch" style="background:${done[id] ? 'var(--good)' : 'var(--card2)'};color:${done[id] ? '#fff' : 'var(--mute)'}">${icon('check')}</span><div class="grow"><div class="t" ${done[id] ? 'style="text-decoration:line-through;opacity:.6"' : ''}>${esc(t)}</div><div class="s">${esc(d)}</div></div></button>`).join('')}</div>
+</section>`;
+};
+
+/* ---------- Resumen anual ---------- */
+let sumYear = null;
+V.resumen = () => {
+  const y = sumYear || today().getFullYear();
+  const tx = S.tx.filter(t => t.date.startsWith(String(y)) && !t.fund);
+  const keys = Object.keys(S.cycles).filter(k => k.startsWith(String(y)));
+  const income = sum(keys.map(k => S.cycles[k].income || 0)), saved = sum(keys.map(k => S.cycles[k].saved || 0));
+  const fixed = sum(keys.map(k => S.cycles[k].fixedReal ?? (S.cycles[k].income != null ? fixedTotal() : 0)));
+  const byCat = S.budgets.map(b => ({b, v:sum(tx.filter(t => t.cat === b.id).map(t => toGBP(t.amount, t.cur)))})).sort((a, b) => b.v - a.v);
+  const varT = sum(byCat.map(x => x.v)), maxC = Math.max(1, ...byCat.map(x => x.v));
+  const byM = Array.from({length:12}, (_, m) => sum(tx.filter(t => +t.date.slice(5, 7) === m + 1).map(t => toGBP(t.amount, t.cur)))), maxM = Math.max(1, ...byM);
+  const top = S.tx.filter(t => t.date.startsWith(String(y)) && !t.adj && t.amount > 0).sort((a, b) => toGBP(b.amount, b.cur) - toGBP(a.amount, a.cur)).slice(0, 5);
+  const fundSpent = sum(S.tx.filter(t => t.date.startsWith(String(y)) && t.fund).map(t => toGBP(t.amount, t.cur)));
+  const trips = (S.trips || []).filter(t => t.paid && t.date.startsWith(String(y))).length;
+  const rate = income ? saved / income * 100 : 0;
+  return `<section class="view">
+  <div class="row between"><h1 class="page-title">Tu ${y}</h1><div class="seg" style="width:150px">${[today().getFullYear() - 1, today().getFullYear()].map(v => `<button class="${v === y ? 'on' : ''}" data-act="sumYear" data-arg="${v}">${v}</button>`).join('')}</div></div>
+  <div class="hero"><div class="label">Has ahorrado</div><div class="big num">${money(saved)}</div><div class="label">${income ? `el ${pct(rate)} de lo que has cobrado (${money(income)})` : 'Cierra tus meses en Revisión para ver tu año completo'}</div></div>
+  <div class="kpis"><div class="kpi"><span>Gasto variable</span><b class="num">${money(varT)}</b></div><div class="kpi"><span>Gastos fijos</span><b class="num">${money(fixed)}</b></div><div class="kpi"><span>De tus fondos</span><b class="num">${money(fundSpent)}</b></div></div>
+  <div class="card" style="display:grid;gap:10px"><div class="b">En qué se fue tu dinero</div>${byCat.map(x => `<div style="display:grid;gap:4px"><div class="row between small"><span class="b">${esc(x.b.name)}</span><span class="num">${money(x.v)} · ${pct(varT ? x.v / varT * 100 : 0)}</span></div><div class="track"><i style="width:${x.v / maxC * 100}%;background:var(--brand)"></i></div></div>`).join('')}</div>
+  <div class="card" style="display:grid;gap:10px"><div class="b">Mes a mes</div><div style="display:flex;align-items:flex-end;gap:4px;height:120px">${byM.map((v, i) => `<div style="flex:1;display:grid;gap:4px;justify-items:center;align-self:stretch;align-content:end"><i style="display:block;width:100%;height:${Math.max(2, v / maxM * 100)}px;border-radius:5px;background:${v === maxM && v > 0 ? 'var(--coral)' : 'var(--brand)'}"></i><span class="xs mute">${MES[i][0].toUpperCase()}</span></div>`).join('')}</div>${maxM > 1 ? `<p class="small mute">Tu mes de más gasto fue <b style="color:var(--ink)">${MESL[byM.indexOf(maxM)]}</b> (${money(maxM)}).</p>` : ''}</div>
+  ${top.length ? `<div class="card list" style="padding-block:4px"><div class="b" style="padding-top:10px">Tus 5 mayores gastos</div>${top.map(txRow).join('')}</div>` : ''}
+  <div class="card" style="display:grid;gap:6px"><div class="b">Datos curiosos</div><p class="small mute">${S.tx.filter(t => t.date.startsWith(String(y))).length} gastos apuntados · ${trips} viajes pagados · ${(S.receipts || []).filter(r => r.date.startsWith(String(y))).length} tickets guardados · ${Object.keys(S.weeks || {}).filter(w => w.startsWith(String(y))).length} revisiones de domingo.</p></div>
+</section>`;
+};
+
+/* ---------- Bloqueo con huella ---------- */
+const LOCK = () => (S.lock ||= {on:false, cred:null, pin:null});
+async function sha(s) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ramoney:' + s)); return b64e(new Uint8Array(b)); }
+async function bioAvailable() { try { return !!window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch (e) { return false; } }
+async function bioRegister() {
+  const cred = await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)), rp:{name:'RaMoney'}, user:{id:crypto.getRandomValues(new Uint8Array(16)), name:'ramoney', displayName:S.settings.name || 'RaMoney'}, pubKeyCredParams:[{type:'public-key', alg:-7}, {type:'public-key', alg:-257}], authenticatorSelection:{authenticatorAttachment:'platform', userVerification:'required', residentKey:'discouraged'}, timeout:60000}});
+  return b64e(new Uint8Array(cred.rawId));
+}
+async function bioCheck() {
+  const L = LOCK();
+  await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)), allowCredentials:[{type:'public-key', id:b64d(L.cred)}], userVerification:'required', timeout:60000}});
+  return true;
+}
+let lockedAt = 0, isLocked = false;
+function showLock() {
+  const L = LOCK(); if (!L.on || isLocked) return;
+  isLocked = true;
+  const el = document.createElement('div'); el.id = 'lock';
+  el.innerHTML = `<img src="icons/icon.svg" width="76" height="76" alt=""><b style="font-size:22px">RaMoney bloqueada</b><button class="btn" id="lkB" style="width:auto;padding:0 28px">${icon('lock')} Desbloquear</button><div id="lkP" style="display:grid;gap:10px;justify-items:center"><input class="inp num" id="lkI" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" style="width:180px;text-align:center;font-size:22px;letter-spacing:.3em"><button class="act" id="lkOk" style="color:var(--brand-ink);font-weight:800">Entrar con PIN</button></div>`;
+  document.body.appendChild(el);
+  const unlock = () => { el.remove(); isLocked = false; };
+  const tryBio = async () => { if (!L.cred) return; try { await bioCheck(); unlock(); } catch (e) {} };
+  $('#lkB', el).onclick = tryBio;
+  $('#lkOk', el).onclick = async () => { if (L.pin && await sha($('#lkI', el).value) === L.pin) unlock(); else { $('#lkI', el).value = ''; toast('PIN incorrecto'); } };
+  $('#lkI', el).onkeydown = e => { if (e.key === 'Enter') $('#lkOk', el).click(); };
+  if (!L.cred) $('#lkB', el).hidden = true;
+  setTimeout(tryBio, 300);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) lockedAt = Date.now(); else if (LOCK().on && lockedAt && Date.now() - lockedAt > 60e3) showLock(); });
+V.seguridad = () => {
+  const L = LOCK();
+  return `<section class="view">
+  <div><h1 class="page-title">Bloqueo</h1><p class="page-sub">Pide tu huella o tu PIN al abrir RaMoney, para que nadie vea tus cifras si coge tu móvil.</p></div>
+  <div class="card" style="display:grid;gap:14px">
+    <div class="row between"><div><div class="b">Bloqueo con huella</div><div class="xs mute">${L.on ? 'Activado · se bloquea tras 1 minuto fuera de la app' : 'Desactivado'}</div></div>${sw(L.on, 'lockToggle', '')}</div>
+    ${L.on ? '' : `<label class="f">PIN de respaldo (4–8 cifras)<input class="inp num" id="pin1" type="password" inputmode="numeric" maxlength="8"></label>`}
+    ${L.on ? '<button class="btn ghost" data-act="lockNow">Bloquear ahora</button>' : ''}
+    <p class="xs mute">La huella se comprueba con el sensor de tu móvil: RaMoney nunca la ve. El PIN sirve por si la huella falla. Es un bloqueo de privacidad: si alguien borra los datos de Chrome, se borra también RaMoney, así que mantén tu copia cifrada al día.</p>
+  </div>
+</section>`;
+};
+
+/* ---------- Integración ---------- */
+function afterExtra2(r) {
+  if (r === 'nomina') $('#slK').onchange = e => { slipKey = e.target.value; render(); };
+  if (r === 'pension') {
+    const pr = pensionProjection(0), alt = pensionProjection(penExtra), P = PEN();
+    lineChart($('#penChart'), {labels:pr.map((_, i) => +P.age + i), series:[{name:'Actual', color:'#6D5BFF', data:pr, main:true, area:true}, ...(penExtra ? [{name:'Con más', color:'#FF7A59', data:alt, dash:true}] : [])], xfmt:(a, long) => long ? `a los ${a} años` : String(a)});
+    $('#penX').onchange = e => { penExtra = +e.target.value; setTimeout(render); };
+    $$('[data-pen]').forEach(i => i.onchange = () => { const k = i.dataset.pen; PEN()[k] = k === 'potDate' ? i.value : parseNum(i.value); save(); setTimeout(render); });
+  }
+  if (r === 'patrimonio') { const h = Object.entries(S.nw || {}).sort(); if (h.length > 1) lineChart($('#nwChart'), {labels:h.map(x => x[0]), series:[{name:'Patrimonio', color:'#6D5BFF', data:h.map(x => x[1]), main:true, area:true}], xfmt:(k, long) => long ? keyLabel(k) : MES[+k.slice(5, 7) - 1]}); }
+}
+function extraInsights2(L) {
+  const t = today(), ty = TY(), left = 20000 - sum((S.isa || []).filter(x => TY(parseYMD(x.date)) === ty).map(x => +x.amount));
+  const dl = dayDiff(t, tyEnd(ty));
+  if (dl <= 45 && (S.isa || []).length && left > 0) L.push({tone:'warn', icon:'cal', title:`Quedan ${dl} días para usar tu ISA`, body:`Te quedan ${money(left)} de margen sin impuestos este año fiscal. Lo que no uses antes del 5 de abril se pierde.`, go:'isa', actLabel:'Ver ISA'});
+  const fp = S.settings.firstPay;
+  if (fp && !S.payslips?.[fp] && curKey() >= fp && S.cycles[fp]?.income != null) L.push({tone:'info', icon:'check', title:'Comprueba tu primera nómina', body:'Es cuando más errores hay en el código fiscal. Copia las cifras de tu payslip y te digo si cuadran.', go:'nomina', actLabel:'Comprobar'});
+  const R = S.rates; if (R) { const cur = R.list.find(x => x.id === (R.current || 'monzo')), best = R.list.reduce((a, b) => b.aer > a.aer ? b : a); const bal = fund('ahorro')?.balance || 0; const gain = bal * (best.aer - cur.aer) / 100; if (gain > 60) L.push({tone:'info', icon:'save', title:`Tu ahorro podría rendir ${money(gain)} más al año`, body:`${best.name} paga ${NF2.format(best.aer)} % y tu cuenta ${NF2.format(cur.aer)} %.`, go:'intereses', actLabel:'Comparar'}); }
+  if (t.getMonth() === 11 && t.getDate() >= 20 || t.getMonth() === 0 && t.getDate() <= 10) L.push({tone:'good', icon:'invest', title:'Tu resumen del año está listo', body:'Mira en qué se fue tu dinero y cuánto has ahorrado.', go:'resumen', actLabel:'Ver resumen'});
+}
+Object.assign(ACT, {
+  checkSlip: () => { const key = slipKey || planKey(), s = {}; $$('[data-sl]').forEach(i => s[i.dataset.sl] = i.dataset.sl === 'code' ? i.value.trim().toUpperCase() : (i.value === '' ? null : parseNum(i.value))); if (s.gross == null) { toast('Escribe al menos el bruto'); return; } (S.payslips ||= {})[key] = s; save(); $('#slRes').innerHTML = slipResult(key, s); },
+  slipUse: el => { const k = el.dataset.arg, c = cyc(k); c.income = +S.payslips[k].net; save(); render(); toast('Cobro actualizado'); },
+  isaAdd: () => isaSheet(),
+  isaDel: el => { S.isa = S.isa.filter(x => x.id !== el.dataset.arg); save(); render(); },
+  rateCur: el => { S.rates.current = el.dataset.arg; save(); render(); },
+  rateEdit: () => ratesSheet(),
+  togglePenNW: () => { PEN().includePen = !PEN().includePen; save(); render(); },
+  creditToggle: el => { const c = (S.credit ||= {}); c[el.dataset.arg] = !c[el.dataset.arg]; save(); render(); },
+  sumYear: el => { sumYear = +el.dataset.arg; render(); },
+  lockNow: () => showLock(),
+  lockToggle: async () => {
+    const L = LOCK();
+    if (L.on) { L.on = false; save(); render(); toast('Bloqueo desactivado'); return; }
+    const pin = $('#pin1')?.value || '';
+    if (!/^\d{4,8}$/.test(pin)) { toast('Pon antes un PIN de 4 a 8 cifras'); return; }
+    L.pin = await sha(pin);
+    if (await bioAvailable()) { try { L.cred = await bioRegister(); } catch (e) { L.cred = null; toast('Huella no configurada: se usará el PIN'); } }
+    else { L.cred = null; toast('Este móvil no ofrece huella aquí: se usará el PIN'); }
+    L.on = true; save(); render(); if (L.cred) toast('Bloqueo con huella activado');
+  },
+});
+
 /* ---------- Arranque ---------- */
 if (!checkPlanLink()) {
   if (route() === 'nuevo') { history.replaceState(null, '', '#inicio'); render(); if (S.settings.ready) txSheet(); }
   else render();
 }
+if (S.lock?.on) showLock();
 setTimeout(() => $('#splash').classList.add('out'), 350);
 setTimeout(() => $('#splash').remove(), 800);
 loadFX().then(() => { if (['inicio', 'mercados', 'fondos'].includes(route())) render(); });

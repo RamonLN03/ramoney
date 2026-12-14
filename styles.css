@@ -204,3 +204,6 @@ table.t th{color:var(--mute);font-weight:700}
 .tile{display:grid;gap:6px;justify-items:start;text-align:left;padding:16px;border-radius:20px;background:var(--card);border:1px solid var(--line);min-height:130px;align-content:start}
 .tile b{font-size:15px;line-height:1.25}
 .tile:active{transform:scale(.98)}
+#lock{position:fixed;inset:0;z-index:90;background:var(--bg);display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;text-align:center}
+#lock img{border-radius:22px;box-shadow:0 16px 40px rgba(109,91,255,.35)}
+.tile{min-height:118px}
