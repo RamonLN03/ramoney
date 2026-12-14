@@ -634,7 +634,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 1.0 · hecho para ti</p>
+  <p class="xs mute" style="text-align:center">RaMoney 1.6 · hecho para ti</p>
 </section>`;
 };
 
@@ -2218,6 +2218,10 @@ if (S.lock?.on) showLock();
 setTimeout(() => $('#splash').classList.add('out'), 350);
 setTimeout(() => $('#splash').remove(), 800);
 loadFX().then(() => { if (['inicio', 'mercados', 'fondos'].includes(route())) render(); });
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const hadCtrl = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then(reg => { document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); }); }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl && !reloaded && $('#sheetWrap').hidden) { reloaded = true; location.reload(); } });
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#sheetWrap').hidden) render(); });
 })();
