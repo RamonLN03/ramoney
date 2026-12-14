@@ -1,0 +1,22 @@
+{
+  "name": "RaMoney",
+  "short_name": "RaMoney",
+  "description": "Tus finanzas personales: fondos, gastos, previsión y mercados.",
+  "lang": "es",
+  "start_url": "./#inicio",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0F1016",
+  "theme_color": "#0F1016",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+    {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Añadir gasto", "short_name": "Gasto", "url": "./#nuevo", "icons": [{"src": "icons/icon-192.png", "sizes": "192x192"}]},
+    {"name": "Revisión", "url": "./#revision", "icons": [{"src": "icons/icon-192.png", "sizes": "192x192"}]}
+  ]
+}
