@@ -515,7 +515,7 @@ V.inicio = () => {
       <div class="small mute">Objetivo ${money(pr.target)} entre Ahorro e Inversión, según cómo vas gastando.</div>
     </div>
   </div>`}
-  <button class="card rpromo" data-go="ramon">${RAMON_SVG(54, false)}<div class="grow" style="text-align:left"><div class="b">Habla con Ramón</div><div class="small mute">"cena 45 el viernes" o súbele tu extracto</div></div>${icon('chev')}</button>
+  <button class="card rpromo" data-go="ramon">${RAMON_SVG(62, false)}<div class="grow" style="text-align:left"><div class="b">Habla con Ramón</div><div class="small mute">"cena 45 el viernes" o súbele tu extracto</div></div>${icon('chev')}</button>
   <div class="sec-title"><h2>Tus fondos</h2><button data-go="fondos">Ver todo</button></div>
   <div class="strip">${S.funds.map(f => `<button class="fund-chip" data-act="editFund" data-arg="${f.id}">
     <div class="row between">${swatch(f)}<span class="xs mute b">${f.alloc ? '+' + money(f.alloc, f.cur) + '/mes' : ''}</span></div>
@@ -2082,34 +2082,17 @@ Object.assign(ACT, {
 refreshSub();
 
 /* ========== Ramón, el asistente ========== */
-const RAMON_SVG = (size = 120, anim = true) => `<svg class="ramon ${anim ? 'bob' : ''}" viewBox="0 0 120 170" width="${size}" height="${size * 170 / 120}" aria-label="Ramón">
-  <ellipse cx="60" cy="164" rx="34" ry="4" fill="#000" opacity=".12"/>
-  <rect x="44" y="120" width="10" height="34" rx="5" fill="#E8B48A"/><rect x="66" y="120" width="10" height="34" rx="5" fill="#E8B48A"/>
-  <g fill="#FFC83D"><path d="M36 150h22a6 6 0 0 1 6 6v2a3 3 0 0 1-3 3H38a7 7 0 0 1-7-7 4 4 0 0 1 5-4z"/><path d="M84 150H62a6 6 0 0 0-6 6v2a3 3 0 0 0 3 3h23a7 7 0 0 0 7-7 4 4 0 0 0-5-4z"/></g>
-  <g fill="#E0A21A"><circle cx="40" cy="154" r="1.6"/><circle cx="45" cy="153" r="1.6"/><circle cx="50" cy="154" r="1.6"/><circle cx="80" cy="154" r="1.6"/><circle cx="75" cy="153" r="1.6"/><circle cx="70" cy="154" r="1.6"/></g>
-  <path d="M38 104h44l4 26H64l-4-10-4 10H34z" fill="#10B3A3"/><path d="M38 108h44" stroke="#0B8F82" stroke-width="3"/><path d="M80 112l3 16" stroke="#fff" stroke-width="2" opacity=".7"/>
-  <path d="M30 70q30-10 60 0l4 38H26z" fill="#FF7A59"/>
-  <path d="M30 72l-12 22 10 5 8-14z" fill="#FF7A59"/><path d="M90 72l12 22-10 5-8-14z" fill="#FF7A59"/>
-  <rect x="14" y="94" width="11" height="22" rx="5.5" fill="#E8B48A" transform="rotate(14 19 94)"/><rect x="96" y="92" width="11" height="22" rx="5.5" fill="#E8B48A" transform="rotate(-24 101 92)"/>
-  <path d="M52 66l8 14 8-14z" fill="#E8B48A"/><path d="M50 65l10 16M70 65l-10 16" stroke="#E5603E" stroke-width="2.5"/>
-  <g fill="#fff"><circle cx="40" cy="84" r="4"/><circle cx="80" cy="90" r="4"/><circle cx="44" cy="100" r="3.2"/><circle cx="76" cy="76" r="3.2"/><circle cx="24" cy="86" r="2.6"/><circle cx="96" cy="86" r="2.6"/></g>
-  <g fill="#FFC83D"><circle cx="40" cy="84" r="1.4"/><circle cx="80" cy="90" r="1.4"/><circle cx="44" cy="100" r="1.1"/><circle cx="76" cy="76" r="1.1"/></g>
-  <g fill="#2E7D4F"><ellipse cx="34" cy="96" rx="3" ry="1.6" transform="rotate(-30 34 96)"/><ellipse cx="86" cy="100" rx="3" ry="1.6" transform="rotate(30 86 100)"/></g>
-  <path d="M38 40q-3 22 2 36 6 4 10-2l-2-10h24l-2 10q4 6 10 2 5-14 2-36z" fill="#6B3E1F"/>
-  <path d="M42 70q2 8 6 8M78 70q-2 8-6 8" stroke="#8A5530" stroke-width="2" fill="none" stroke-linecap="round"/>
-  <circle cx="35" cy="43" r="5" fill="#E8B48A"/><circle cx="85" cy="43" r="5" fill="#E8B48A"/>
-  <circle cx="60" cy="40" r="25" fill="#F2C29B"/>
-  <path d="M35 38q0-24 25-24t25 24q-3-9-12-11-6 4-13 2-7 3-14 0-9 2-11 9z" fill="#7A4524"/>
-  <path d="M35 38q1-8 5-12M85 38q-1-8-5-12" stroke="#7A4524" stroke-width="5" stroke-linecap="round"/>
-  <g transform="translate(0 -2)"><rect x="42" y="16" width="15" height="9" rx="4.5" fill="#1F2430"/><rect x="63" y="16" width="15" height="9" rx="4.5" fill="#1F2430"/><path d="M57 20h6" stroke="#1F2430" stroke-width="2.5"/><rect x="45" y="18" width="5" height="2" rx="1" fill="#fff" opacity=".5"/></g>
-  <ellipse cx="51" cy="40" rx="2.6" ry="3.2" fill="#2A1A10"/><ellipse cx="69" cy="40" rx="2.6" ry="3.2" fill="#2A1A10"/>
-  <circle cx="52" cy="39" r=".9" fill="#fff"/><circle cx="70" cy="39" r=".9" fill="#fff"/>
-  <path d="M45 33q5-3 10-1M65 32q5-2 10 1" stroke="#5A3218" stroke-width="3" fill="none" stroke-linecap="round"/>
-  <path d="M51 51q9 8 18 0" stroke="#8A3B22" stroke-width="2.6" fill="none" stroke-linecap="round"/>
-  <circle cx="45" cy="48" r="3.4" fill="#FF7A59" opacity=".3"/><circle cx="75" cy="48" r="3.4" fill="#FF7A59" opacity=".3"/>
-  <path d="M60 42v5" stroke="#D99A72" stroke-width="2" stroke-linecap="round"/>
-</svg>`;
-const RAMON_HEAD = (s = 34) => `<span class="rhead" style="width:${s}px;height:${s}px">${RAMON_SVG(s * 1.45, false)}</span>`;
+// Ramón: ilustración 3D con varias poses (saluda, pensativo, celebrando, preocupado) y cara para los avatares.
+const RAMON_SVG = (size = 120, anim = true, pose = 'saluda') => `<img class="ramon ${anim ? 'bob' : ''}" src="ramon/${pose}.webp" alt="Ramón" style="height:${Math.round(size * 170 / 120)}px;width:auto" decoding="async">`;
+const RAMON_HEAD = (s = 34) => `<span class="rhead" style="width:${s}px;height:${s}px"><img src="ramon/cara.webp" alt="Ramón" decoding="async"></span>`;
+const ramonMood = () => {
+  const m = [...CHAT].reverse().find(x => x.who === 'r' && !x.card); if (!m) return 'saluda';
+  const t = String(m.html).replace(/<[^>]+>/g, ' ');
+  if (/por encima|\bojo\b|no he podido|no he encontrado|no s[eé] d[oó]nde|cuidado/i.test(t)) return 'preocupado';
+  if (/^\s*¡(perfecto|apuntado|hecho|n[oó]mina repartida)|🎉|saldada/i.test(t)) return 'celebrando';
+  if (/\?/.test(t) && !/^\s*¡buen/i.test(t)) return 'pensativo';
+  return 'saluda';
+};
 
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9&' ]/g, ' ').replace(/\s+/g, ' ').trim();
 const merchantKey = s => { const w = norm(s).replace(/'/g, '').split(' ').filter(x => x && !/^\d+$/.test(x) && !['ltd', 'uk', 'plc', 'store', 'stores', 'london', 'gb', 'www', 'com', 'co', 'the', 'payment', 'card', 'contactless'].includes(x)); return w.slice(0, 2).join(' '); };
@@ -2375,7 +2358,7 @@ function startVoice() {
 V.ramon = () => {
   if (!CHAT.length) greet();
   return `<section class="view rview">
-  <div class="rhero">${RAMON_SVG(84)}<div><h1 class="page-title" style="margin:0">Ramón</h1><p class="page-sub" style="margin:0">Tu asistente de gastos. Todo se procesa en tu móvil.</p></div></div>
+  <div class="rhero">${RAMON_SVG(116, true, ramonMood())}<div><h1 class="page-title" style="margin:0">Ramón</h1><p class="page-sub" style="margin:0">Tu asistente de gastos. Todo se procesa en tu móvil.</p></div></div>
   <div class="rchat" id="rChat">${CHAT.map(m => m.who === 'u' ? `<div class="bub me">${m.html}</div>` : `<div class="rmsg">${RAMON_HEAD(32)}<div class="bub ${m.card ? 'cardb' : ''}">${m.html}${m.chips ? `<div class="chips" style="margin-top:8px">${m.chips.map(([l, a]) => `<button class="chip" data-act="${a === 'pickCSV' ? 'rCSV' : 'rFocus'}">${esc(l)}</button>`).join('')}</div>` : ''}</div></div>`).join('')}</div>
   <div class="chips rquick"><button class="chip" data-act="rCSV">${icon('receipt')} Subir extracto</button><button class="chip" data-act="rAsk" data-arg="¿Cuánto me queda?">¿Cuánto me queda?</button><button class="chip" data-act="rAsk" data-arg="¿Qué transfiero?">¿Qué transfiero?</button><button class="chip" data-act="rAsk" data-arg="ayuda">Ayuda</button></div>
   <form class="rbar" id="rForm"><input class="inp" id="rIn" placeholder="Ej.: cena 45 el viernes" autocomplete="off" enterkeyhint="send"><button type="button" class="icon-btn" id="rMic" data-act="rMic" aria-label="Hablar">${icon('mic')}</button><button class="icon-btn send" aria-label="Enviar">${icon('send')}</button></form>
