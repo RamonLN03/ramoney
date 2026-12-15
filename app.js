@@ -225,6 +225,20 @@ const fixedFor = key => fixedTotal() + debtGBP(key);
 const estFor = (b, key) => +(MP(key).budgets?.[b.id] ?? b.est) || 0;
 const varFor = key => sum(S.budgets.map(b => estFor(b, key)));
 const allocFor = (key, base) => { const a = base ? {...base} : Object.fromEntries(S.funds.map(f => [f.id, toGBP(+f.alloc || 0, f.cur)])); for (const [id, v] of Object.entries(MP(key).funds || {})) if (fund(id)) a[id] = toGBP(+v || 0, fund(id).cur); return a; };
+function defaultDist(key, inc) {
+  const AL = allocFor(key), extra = (inc ?? incomeFor(key)) - fixedFor(key) - varFor(key) - allocTotal(AL);
+  return Object.fromEntries(S.funds.filter(f => f.cur === 'GBP').map(f => [f.id, round2((AL[f.id] || 0) + (f.id === S.settings.extraTo ? extra : 0))]));
+}
+function transferPlan(key, dist) {
+  dist ||= S.cycles[key]?.dist || defaultDist(key);
+  const by = {}, add = (acc, v, what) => { if (!(v > 0.005)) return; (by[acc] ||= {acc, v:0, w:[]}); by[acc].v += v; by[acc].w.push(what); };
+  add('monzo', fixedTotal(), 'gastos fijos');
+  for (const x of debtDue(key)) add(x.d.account || 'monzo', x.gbp, 'pago a ' + x.d.name);
+  add('revolut', varFor(key), 'gasto del día a día');
+  for (const [id, v] of Object.entries(dist)) { const f = fund(id); if (f) add(f.account || 'monzo', +v || 0, f.name + (f.account === 't212' ? (f.kind === 'invest' ? ' (Stocks ISA)' : ' (Cash ISA)') : '')); }
+  const order = a => a === 'monzo' ? 0 : a === 'revolut' ? 1 : 2;
+  return Object.values(by).sort((a, b) => order(a.acc) - order(b.acc) || b.v - a.v);
+}
 const debtLeft = d => Math.max(0, (+d.total || 0) - (+d.paid || 0));
 const unassigned = key => incomeFor(key) - fixedFor(key) - varFor(key) - allocTotal(allocFor(key));
 const fund = id => S.funds.find(f => f.id === id);
@@ -660,7 +674,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 2.1 · hecho para ti</p>
+  <p class="xs mute" style="text-align:center">RaMoney 2.2 · hecho para ti</p>
 </section>`;
 };
 
@@ -895,12 +909,8 @@ function startCycleSheet() {
       rest();
     };
     const rest = () => { const inc = parseNum($('#inc', sh).value); const d = sum($$('[data-f]', sh).map(i => parseNum(i.value))); const r = inc - fixedFor(key) - varFor(key) - d; $('#rest', sh).textContent = money(r, 'GBP', true); $('#rest', sh).className = 'num ' + (r < -1 ? 'neg' : '');
-      const by = {}; const add = (acc, v, what) => { if (!(v > 0)) return; (by[acc] ||= {v:0, w:[]}); by[acc].v += v; by[acc].w.push(what); };
-      add('monzo', fixedTotal(), 'fijos');
-      for (const x of debtDue(key)) add(x.d.account || 'monzo', x.gbp, x.d.name);
-      add('revolut', varFor(key), 'gasto diario');
-      $$('[data-f]', sh).forEach(i => { const f = fund(i.dataset.f); if (f) add(f.account, parseNum(i.value), f.name); });
-      $('#xfer', sh).innerHTML = Object.entries(by).map(([acc, o]) => `<div class="row between small"><span><b>${esc(accName(acc))}</b> <span class="xs mute">${esc(o.w.join(', '))}</span></span><b class="num">${money(o.v, 'GBP', true)}</b></div>`).join('') + '<p class="xs mute">La nómina llega a Monzo: desde ahí mueve el resto a cada cuenta.</p>'; };
+      const tp = transferPlan(key, Object.fromEntries($$('[data-f]', sh).map(i => [i.dataset.f, parseNum(i.value)])));
+      $('#xfer', sh).innerHTML = tp.map(o => `<div class="row between small"><span><b>${esc(accName(o.acc))}</b> <span class="xs mute">${esc(o.w.join(', '))}</span></span><b class="num">${money(o.v, 'GBP', true)}</b></div>`).join('') + '<p class="xs mute">La nómina llega a Monzo: desde ahí mueve el resto a cada cuenta.</p>'; };
     $('#inc', sh).oninput = () => { for (const k in vals) delete vals[k]; draw(); };
     draw();
     $('#ok', sh).onclick = () => {
@@ -909,7 +919,7 @@ function startCycleSheet() {
       for (const [id, v] of Object.entries(dist)) { const f = fund(id); if (f) f.balance = round2(f.balance + v); }
       c.income = parseNum($('#inc', sh).value); c.dist = dist;
       for (const r of debtDue(key)) if (!r.x.paid) { r.x.paid = true; r.d.paid = round2((+r.d.paid || 0) + (+r.x.amount || 0)); }
-      save(); closeSheet(); render(); toast('Nómina confirmada y repartida');
+      c.moved = {}; save(); closeSheet(); sayTransfers(key, true); location.hash = 'ramon'; render(); toast('Nómina confirmada y repartida');
     };
   });
 }
@@ -1767,23 +1777,29 @@ V.pension = () => {
 };
 
 /* ---------- Intereses del ahorro ---------- */
-const RATES_DEFAULT = {checked:'2026-12-01', list:[
+const RATES_DEFAULT = {checked:'2026-12-15', list:[
   {id:'monzo', name:'Monzo Instant Access (tu cuenta)', aer:2.80, note:'3,80 % con plan de pago'},
   {id:'chip', name:'Chip Instant Access', aer:4.57, note:''},
   {id:'zopa', name:'Zopa Smart Saver', aer:4.56, note:''},
   {id:'chase', name:'Chase Saver (con bonus)', aer:4.75, note:'el bonus caduca a los 12 meses'},
-  {id:'revolut', name:'Revolut Instant Access', aer:5.25, note:'comprueba el tipo de tu plan Plus'},
-  {id:'t212', name:'Trading 212 Cash ISA', aer:4.90, note:'sin impuestos, cuenta como ISA'},
+  {id:'revolut', name:'Revolut Instant Access', aer:5.25, note:'promoción solo para clientes nuevos: con tu plan Plus cobrarías menos'},
+  {id:'t212', name:'Trading 212 Cash ISA', aer:3.85, note:'sin impuestos, cuenta como ISA'},
 ]};
-V.intereses = () => {
+function ratesNow() {
   const R = (S.rates ||= JSON.parse(JSON.stringify(RATES_DEFAULT)));
+  if ((R.checked || '') < RATES_DEFAULT.checked) { const t = RATES_DEFAULT.list.find(x => x.id === 't212'), r = R.list.find(x => x.id === 't212'); if (t && r) r.aer = t.aer; R.checked = RATES_DEFAULT.checked; }
+  if (!R.current && fund('ahorro')?.account === 't212') R.current = 't212';
+  return R;
+}
+V.intereses = () => {
+  const R = ratesNow();
   const bal = sum(S.funds.filter(f => f.cur === 'GBP' && f.kind !== 'spend').map(f => +f.balance)) || 0;
   const fc = forecast(12), avg = (bal + (sum(['ahorro', 'margen'].map(id => fc.series[id]?.[11] || 0)))) / 2;
   const cur = R.list.find(x => x.id === (R.current || 'monzo')) || R.list[0];
   const rows = R.list.map(x => ({...x, yr:avg * x.aer / 100})).sort((a, b) => b.aer - a.aer);
   const best = rows[0];
   return `<section class="view">
-  <div><h1 class="page-title">Intereses de tu ahorro</h1><p class="page-sub">Lo que te da tu colchón en Monzo frente a otras cuentas de acceso inmediato.</p></div>
+  <div><h1 class="page-title">Intereses de tu ahorro</h1><p class="page-sub">Lo que te da tu colchón frente a otras cuentas de acceso inmediato.</p></div>
   <div class="hero"><div class="label">Con tu saldo medio previsto de ${money(avg)} este año</div><div class="big num">+${money(best.yr - avg * cur.aer / 100)}</div><div class="label">más al año en ${esc(best.name)} que en ${esc(cur.name)}</div></div>
   <div class="card list" style="padding-block:4px">${rows.map(x => `<button class="item" data-act="rateCur" data-arg="${x.id}"><div class="grow"><div class="t">${esc(x.name)}${x.id === cur.id ? ' <span class="status info" style="margin-left:4px;background:var(--brand-soft);color:var(--brand-ink)">tu cuenta</span>' : ''}</div><div class="s">${esc(x.note)}</div></div><div style="text-align:right"><div class="v num">${NF2.format(x.aer)} %</div><div class="xs mute num">${money(x.yr)}/año</div></div></button>`).join('')}</div>
   <div class="card" style="display:grid;gap:8px">
@@ -1943,7 +1959,7 @@ function extraInsights2(L) {
   const rf = refundInfo(); if (rf && rf.amount > 50 && !S.settings.refundReceived) L.push({tone:'good', icon:'save', title:`Hacienda te debe unos ${money(rf.amount)}`, body:`Con el cálculo mes a mes pagas de más este año fiscal. Te lo devolverán tras el 5 de abril (normalmente con una carta P800 entre junio y noviembre), o antes si Hacienda corrige tu código. La previsión lo cuenta en ${keyLabel(rf.key)}.`, go:'ajustes', actLabel:'Ver detalle'});
   const fp = S.settings.firstPay;
   if (fp && !S.payslips?.[fp] && curKey() >= fp && S.cycles[fp]?.income != null) L.push({tone:'info', icon:'check', title:'Comprueba tu primera nómina', body:'Es cuando más errores hay en el código fiscal. Copia las cifras de tu payslip y te digo si cuadran.', go:'nomina', actLabel:'Comprobar'});
-  const R = S.rates; if (R) { const cur = R.list.find(x => x.id === (R.current || 'monzo')), best = R.list.reduce((a, b) => b.aer > a.aer ? b : a); const bal = fund('ahorro')?.balance || 0; const gain = bal * (best.aer - cur.aer) / 100; if (gain > 60) L.push({tone:'info', icon:'save', title:`Tu ahorro podría rendir ${money(gain)} más al año`, body:`${best.name} paga ${NF2.format(best.aer)} % y tu cuenta ${NF2.format(cur.aer)} %.`, go:'intereses', actLabel:'Comparar'}); }
+  const R = S.rates && ratesNow(); if (R) { const cur = R.list.find(x => x.id === (R.current || 'monzo')), best = R.list.reduce((a, b) => b.aer > a.aer ? b : a); const bal = fund('ahorro')?.balance || 0; const gain = bal * (best.aer - cur.aer) / 100; if (gain > 60) L.push({tone:'info', icon:'save', title:`Tu ahorro podría rendir ${money(gain)} más al año`, body:`${best.name} paga ${NF2.format(best.aer)} % y tu cuenta ${NF2.format(cur.aer)} %.`, go:'intereses', actLabel:'Comparar'}); }
   if (t.getMonth() === 11 && t.getDate() >= 20 || t.getMonth() === 0 && t.getDate() <= 10) L.push({tone:'good', icon:'invest', title:'Tu resumen del año está listo', body:'Mira en qué se fue tu dinero y cuánto has ahorrado.', go:'resumen', actLabel:'Ver resumen'});
 }
 Object.assign(ACT, {
@@ -2159,12 +2175,30 @@ function planImport(st) {
 let CHAT = [], pending = null, lastBatch = null;
 const say = (html, opts = {}) => { CHAT.push({who:'r', html, ...opts}); };
 const me = text => CHAT.push({who:'u', html:esc(text)});
-function greet() {
+function greet(quiet) {
   const h = new Date().getHours(), wk = !S.weeks[weekKey(today())];
   const name = S.settings.name ? esc(S.settings.name.split(' ')[0]) : '';
   say(`${h < 14 ? '¡Buenos días' : h < 21 ? '¡Buenas tardes' : '¡Buenas noches'}${name ? ', tocayo' : ''}! Soy Ramón. Dime lo que has gastado, como <b>"cena 45 el viernes"</b> o <b>"Uber 12 ayer"</b>, o súbeme el extracto de Monzo o Revolut.`);
+  const pk = planKey(), pc = S.cycles[pk];
+  if (pc?.dist && pc.moved && transferPlan(pk).some(o => o.acc !== 'monzo' && !pc.moved[o.acc])) sayTransfers(pk);
   if (today().getDay() === 0 && wk) say('Es domingo: ¿hacemos la revisión? Súbeme los extractos de la semana y yo cuadro todo.', {chips:[['Subir extracto', 'pickCSV'], ['Lo apunto a mano', 'focus']]});
 }
+function xferCard(key) {
+  const c = S.cycles[key] || {}, tp = transferPlan(key), mv = c.moved || {};
+  const toMove = tp.filter(o => o.acc !== 'monzo'), done = toMove.filter(o => mv[o.acc]).length;
+  const mz = tp.find(o => o.acc === 'monzo');
+  return `<div class="rcard">${mz ? `<div class="rrow"><span class="rchk on" style="background:var(--card2);border-color:var(--line);color:var(--mute)">${icon('home')}</span><div class="grow"><div class="b small">Se queda en ${esc(accName('monzo'))}</div><div class="xs mute">${esc(mz.w.join(', '))}</div></div><b class="num">${money(mz.v, 'GBP', true)}</b></div>` : ''}
+  ${toMove.map(o => `<div class="rrow ${mv[o.acc] ? 'off' : ''}"><button class="rchk ${mv[o.acc] ? 'on' : ''}" data-act="rMoved" data-arg="${key}|${o.acc}" aria-label="Hecho">${icon('check')}</button><div class="grow"><div class="b small">Mueve a ${esc(accName(o.acc))}</div><div class="xs mute">${esc(o.w.join(', '))}</div></div><b class="num">${money(o.v, 'GBP', true)}</b></div>`).join('')}
+  <div class="xs mute" style="padding:8px 6px 2px">${done === toMove.length && toMove.length ? '¡Todo movido! Tu dinero ya está donde tiene que estar.' : `Marca cada transferencia cuando la hagas (${done}/${toMove.length}).`}</div></div>`;
+}
+function sayTransfers(key, fresh) {
+  key ||= planKey();
+  const c = S.cycles[key];
+  if (!c?.dist && c?.income == null) { say(`Aún no has confirmado el cobro de ${keyLabel(key)}. Cuando lo hagas te digo exactamente qué mover a cada cuenta. Si quieres, te enseño ya el reparto previsto:`); }
+  else say(fresh ? `¡Nómina repartida! Ahora toca mover el dinero. La nómina te llega a <b>${esc(accName('monzo'))}</b>; desde ahí haz esto:` : `Esto es lo que toca mover con la nómina de ${keyLabel(key)}:`);
+  CHAT.push({who:'r', html:xferCard(key), xfer:key, card:false});
+}
+function refreshXfer() { CHAT.forEach(m => { if (m.xfer) m.html = xferCard(m.xfer); }); render(); }
 function itemsCard(items, mode) {
   return `<div class="rcard">${items.map((it, i) => `<div class="rrow ${it.on ? '' : 'off'}">
     <button class="rchk ${it.on ? 'on' : ''}" data-act="rToggle" data-arg="${i}" aria-label="Incluir">${icon('check')}</button>
@@ -2196,8 +2230,9 @@ function handle(text) {
   if (/^(olvida|borra la regla( de)?)\s+/i.test(t)) { const k = merchantKey(t.replace(/^(olvida|borra la regla( de)?)\s+/i, '')); if (S.rules?.[k]) { delete S.rules[k]; save(); say(`Olvidado: ya no sé qué es <b>${esc(k)}</b>.`); } else say('No tenía ninguna regla con ese nombre.'); return; }
   if (/^(deshacer|deshaz|borra lo ultimo|borra lo último)/i.test(n)) { if (lastBatch?.length) { lastBatch.forEach(id => { const x = S.tx.find(y => y.id === id); if (x) undoFundEffect(x); }); S.tx = S.tx.filter(x => !lastBatch.includes(x.id)); save(); say(`Hecho, he borrado los ${lastBatch.length} últimos.`); lastBatch = null; } else say('No hay nada reciente que deshacer.'); return; }
   if (/(cuanto|que) me queda|cuanto llevo|como voy/.test(n)) { const pr = projection(curKey()); say(`Te quedan <b>${money(Math.max(0, pr.est - pr.spent))}</b> de gasto variable hasta el día ${PD()}.<br>${pr.rows.map(r => `${esc(r.b.name)}: ${money(Math.max(0, r.est - r.spent))}`).join(' · ')}`); return; }
+  if (/(transferencia|transfiero|mover|muevo|movimientos de la nomina|reparto|reparte|a donde|adonde|donde (va|van|pongo|meto|mando)|que (mando|envio|paso)|he cobrado|me han pagado|cobro)/.test(n)) { sayTransfers(planKey()); return; }
   if (/^(reglas|que sabes|lo que sabes)/.test(n)) { const R = Object.entries(S.rules || {}); say(R.length ? 'Esto es lo que me has enseñado:<br>' + R.map(([k, v]) => `<b>${esc(k)}</b> → ${esc(targetName(v))}`).join('<br>') : 'Aún no me has enseñado nada. Dime por ejemplo "Sainsbury\'s es comida".'); return; }
-  if (/^(ayuda|help|que puedes hacer)/.test(n)) { say('Puedo:<br>• Apuntar gastos: "café 3,40", "cena 45 el viernes y taxi 12"<br>• Leer tu extracto CSV de Monzo o Revolut sin duplicar nada<br>• Aprender: "Sainsbury\'s es comida", "Uber va a transporte"<br>• Decirte cuánto te queda: "¿cuánto me queda?"<br>• Deshacer lo último: "deshacer"', {chips:[['Subir extracto', 'pickCSV']]}); return; }
+  if (/^(ayuda|help|que puedes hacer)/.test(n)) { say('Puedo:<br>• Apuntar gastos: "café 3,40", "cena 45 el viernes y taxi 12"<br>• Leer tu extracto CSV de Monzo o Revolut sin duplicar nada<br>• Aprender: "Sainsbury\'s es comida", "Uber va a transporte"<br>• Decirte cuánto te queda: "¿cuánto me queda?"<br>• Decirte qué mover a cada cuenta al cobrar: "¿qué transfiero?"<br>• Deshacer lo último: "deshacer"', {chips:[['Subir extracto', 'pickCSV']]}); return; }
   const items = parsePhrase(t);
   if (!items.length) { say('No he encontrado ningún importe. Prueba con algo como <b>"super 23,50"</b> o <b>"copas 30 el sábado"</b>.'); return; }
   items.forEach(it => { it.dup = !!findDup(it); if (it.dup) it.on = false; });
@@ -2273,7 +2308,7 @@ V.ramon = () => {
   return `<section class="view rview">
   <div class="rhero">${RAMON_SVG(84)}<div><h1 class="page-title" style="margin:0">Ramón</h1><p class="page-sub" style="margin:0">Tu asistente de gastos. Todo se procesa en tu móvil.</p></div></div>
   <div class="rchat" id="rChat">${CHAT.map(m => m.who === 'u' ? `<div class="bub me">${m.html}</div>` : `<div class="rmsg">${RAMON_HEAD(32)}<div class="bub ${m.card ? 'cardb' : ''}">${m.html}${m.chips ? `<div class="chips" style="margin-top:8px">${m.chips.map(([l, a]) => `<button class="chip" data-act="${a === 'pickCSV' ? 'rCSV' : 'rFocus'}">${esc(l)}</button>`).join('')}</div>` : ''}</div></div>`).join('')}</div>
-  <div class="chips rquick"><button class="chip" data-act="rCSV">${icon('receipt')} Subir extracto</button><button class="chip" data-act="rAsk" data-arg="¿Cuánto me queda?">¿Cuánto me queda?</button><button class="chip" data-act="rAsk" data-arg="ayuda">Ayuda</button></div>
+  <div class="chips rquick"><button class="chip" data-act="rCSV">${icon('receipt')} Subir extracto</button><button class="chip" data-act="rAsk" data-arg="¿Cuánto me queda?">¿Cuánto me queda?</button><button class="chip" data-act="rAsk" data-arg="¿Qué transfiero?">¿Qué transfiero?</button><button class="chip" data-act="rAsk" data-arg="ayuda">Ayuda</button></div>
   <form class="rbar" id="rForm"><input class="inp" id="rIn" placeholder="Ej.: cena 45 el viernes" autocomplete="off" enterkeyhint="send"><button type="button" class="icon-btn" id="rMic" data-act="rMic" aria-label="Hablar">${icon('mic')}</button><button class="icon-btn send" aria-label="Enviar">${icon('send')}</button></form>
   <input type="file" id="rFile" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel" hidden multiple>
 </section>`;
@@ -2293,6 +2328,7 @@ Object.assign(ACT, {
   rCat: el => { if (pending) catSheet(+el.dataset.arg); },
   rCancel: () => { const last = [...CHAT].reverse().find(m => m.card); if (last) { last.card = false; last.html = '<span class="mute">Cancelado.</span>'; } pending = null; render(); },
   rSave: () => savePending(),
+  rMoved: el => { const [k, acc] = el.dataset.arg.split('|'), c = cyc(k); c.moved ||= {}; c.moved[acc] = !c.moved[acc]; save(); refreshXfer(); },
 });
 
 /* ---------- Arranque ---------- */
