@@ -212,7 +212,7 @@ table.t th{color:var(--mute);font-weight:700}
 .ramon.bob{animation:bob 3.2s ease-in-out infinite;transform-origin:50% 100%}
 @keyframes bob{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-3px) rotate(-1.5deg)}}
 .rhead{display:inline-block;border-radius:50%;overflow:hidden;background:#FFE3D6;flex:none;position:relative}
-.rhead svg{position:absolute;left:50%;top:-2%;transform:translateX(-50%)}
+.rhead img{width:100%;height:100%;object-fit:cover;display:block}
 .rbtn{overflow:hidden;padding:0;background:#FFE3D6}
 .rbtn .rhead{width:100%!important;height:100%!important;border-radius:0}
 .rview{gap:10px}
@@ -240,9 +240,10 @@ table.t th{color:var(--mute);font-weight:700}
 #rMic.on{background:var(--bad);color:#fff;border-color:var(--bad);animation:pulse 1s infinite}
 @keyframes pulse{50%{transform:scale(1.08)}}
 .rpromo{display:flex;align-items:center;gap:14px;padding:12px 16px;text-align:left;width:100%}
-.rpromo svg.ramon{flex:none}
+.rpromo .ramon{flex:none}
+.ramon{display:block;filter:drop-shadow(0 6px 8px rgba(20,30,60,.18))}
 .rbtn svg,.tile .rhead svg,.rhead svg{fill:initial;stroke:none;stroke-width:initial}
-.rbtn .rhead svg{width:61px!important;height:87px!important}
+
 
 .paycta{display:grid;gap:12px;border:2px solid var(--brand);background:linear-gradient(135deg,var(--brand-soft),var(--card))}
 .paycta .rbtn svg,.paycta svg{flex:none}
