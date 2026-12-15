@@ -180,7 +180,8 @@ const taxMonthOf = key => ((+key.split('-')[1] - 4 + 12) % 12) + 1;
 const keyForTM = (ty, k) => { const m = ((k - 1 + 3) % 12) + 1; return `${m >= 4 ? ty : ty + 1}-${pad(m)}`; };
 const grossFor = key => { const s = S.settings, fp = s.firstPay, a = +s.grossAnnual || 0; if (fp && key < fp) return 0; return a / 12 + (fp && key === fp ? a / 365 * (+s.firstExtraDays || 0) : 0); };
 const pensionFor = g => g <= 0 ? 0 : (+S.settings.pensionPct || 0) / 100 * Math.max(0, Math.min(g, TAX.qeU/12) - TAX.qeL/12);
-function payslip(key) {
+function payslip(key) { return payslipBasis(key, S.settings.taxBasis || 'cumulative'); }
+function payslipBasis(key, basis) {
   const ty = taxYearOf(key), tm = taxMonthOf(key);
   const fp = S.settings.firstPay;
   let cumTaxable = (fp && taxYearOf(fp) === ty) ? (+S.settings.prevTaxable || 0) : 0, cumTax = 0, out = null;
@@ -189,13 +190,21 @@ function payslip(key) {
     cumTaxable += g - pen;
     const taxable = Math.max(0, cumTaxable - TAX.pa * k / 12), b1 = TAX.basic * k / 12;
     const ct = Math.min(taxable, b1) * .2 + Math.max(0, taxable - b1) * .4;
-    const tax = ct - cumTax; cumTax = ct;
+    let tax = ct - cumTax; cumTax = ct;
+    if (basis === 'month1') { const tx = Math.max(0, g - pen - TAX.pa / 12), m1 = TAX.basic / 12; tax = g <= 0 ? 0 : Math.min(tx, m1) * .2 + Math.max(0, tx - m1) * .4; }
     if (k === tm) {
       const ni = g <= 0 ? 0 : .08 * Math.max(0, Math.min(g, TAX.niUEL/12) - TAX.niPT/12) + .02 * Math.max(0, g - TAX.niUEL/12);
       out = {gross:g, pension:pen, tax, ni, net:g - pen - tax - ni};
     }
   }
   return out;
+}
+function refundInfo() {
+  const fp = S.settings.firstPay; if (!fp || (S.settings.taxBasis || 'cumulative') !== 'month1') return null;
+  const ty = taxYearOf(fp); let m1 = 0, cum = 0;
+  for (let k = 1; k <= 12; k++) { const kk = keyForTM(ty, k); if (kk < fp) continue; m1 += payslipBasis(kk, 'month1').tax; cum += payslipBasis(kk, 'cumulative').tax; }
+  const amount = Math.max(0, round2(m1 - cum));
+  return {amount, key:S.settings.refundKey || `${ty + 1}-07`, ty};
 }
 const steadyNet = () => payslip(addKey(S.settings.firstPay || curKey(), 30)).net;
 const incomeFor = key => S.cycles[key]?.income ?? payslip(key).net;
@@ -244,6 +253,7 @@ function forecast(H) {
       for (const [id, a] of Object.entries(alloc)) if (bal[id] !== undefined) bal[id] += +a || 0;
       const to = bal[S.settings.extraTo] !== undefined ? S.settings.extraTo : 'ahorro';
       if (bal[to] !== undefined) bal[to] += rest;
+      const rf = refundInfo(); if (rf && rf.amount > 0 && !S.settings.refundReceived && rf.key === key && bal[to] !== undefined) bal[to] += rf.amount;
     }
     if (ef > 0 && out.efMonth === null && (bal.ahorro || 0) + (bal.eur || 0) >= ef) out.efMonth = key;
     out.labels.push(key);
@@ -284,7 +294,7 @@ function insights() {
   if (!preStart() && pr.frac > .35 && under > 40) L.push({tone:'good', icon:'check', title:`Vas ${money(under)} por debajo de lo previsto`, body:`Si sigues así, al cerrar el mes podrás mandar ese extra a ${fund(S.settings.extraTo)?.name || 'Ahorro'}. El sistema lo propondrá automáticamente.`});
   // Ingreso extra de los primeros meses
   const pk = planKey(), ps = payslip(pk), sn = steadyNet();
-  if (ps && ps.net - sn > 60) L.push({tone:'good', icon:'invest', title:`${pk === key ? 'Este mes' : 'Los primeros meses'} cobras unos ${money(ps.net - sn)} más de lo normal`, body:'Es por cómo funciona el PAYE acumulado en tu primer año fiscal. No subas tu nivel de gasto: el extra va a Ahorro por defecto.'});
+  if (ps && ps.net - sn > 60) L.push({tone:'good', icon:'invest', title:`${pk === key ? 'Este mes' : 'Los primeros meses'} cobras unos ${money(ps.net - sn)} más de lo normal`, body:(S.settings.taxBasis === 'month1' ? 'Es por el día extra de noviembre.' : 'Es por cómo funciona el PAYE acumulado en tu primer año fiscal.') + ' No subas tu nivel de gasto: el extra va a Ahorro por defecto.'});
   // Sin asignar
   const un = unassigned(pk);
   if (un > 25 && !(ps && ps.net - sn > 60)) L.push({tone:'info', icon:'bulb', title:`${money(un)} sin asignar cada mes`, body:`Tu plan no reparte todo el sueldo. Lo no asignado se suma a ${fund(S.settings.extraTo)?.name || 'Ahorro'} automáticamente.`});
@@ -612,8 +622,10 @@ V.ajustes = () => {
     <div class="grid2"><label class="f">Pensión (% aportas tú)<input class="inp num" inputmode="decimal" data-set="pensionPct" value="${esc(s.pensionPct)}"></label><label class="f">Primer cobro (AAAA-MM)<input class="inp" data-set="firstPay" value="${esc(s.firstPay)}" placeholder="2026-12"></label></div>
     <label class="f">Días extra en el primer cobro<input class="inp num" inputmode="numeric" data-set="firstExtraDays" value="${esc(s.firstExtraDays)}"></label>
     <label class="f">Ingresos con impuestos previos este año fiscal (£)<input class="inp num" inputmode="decimal" data-set="prevTaxable" value="${esc(s.prevTaxable)}"></label>
+    <label class="f">Cómo te calcula el impuesto la empresa<select class="inp" data-set="taxBasis"><option value="cumulative" ${(s.taxBasis || 'cumulative') === 'cumulative' ? 'selected' : ''}>Acumulado (código 1257L): pagas menos los primeros meses</option><option value="month1" ${s.taxBasis === 'month1' ? 'selected' : ''}>Mes a mes (1257L M1/W1/X): te lo devuelven después</option></select></label>
+    ${(() => { const rf = refundInfo(); return rf ? `<div class="card flat" style="display:grid;gap:8px"><div class="row between"><span class="b">Devolución prevista de Hacienda</span><b class="num pos">${money(rf.amount)}</b></div><div class="grid2"><label class="f">Mes en que la esperas<input class="inp" data-set="refundKey" value="${esc(rf.key)}" placeholder="2027-07"></label><label class="f">¿Ya la has recibido?<select class="inp" data-set="refundReceived"><option value="" ${!s.refundReceived ? 'selected' : ''}>Todavía no</option><option value="1" ${s.refundReceived ? 'selected' : ''}>Sí</option></select></label></div><p class="xs mute">Es la exención de abril a noviembre que no has usado. La previsión la suma a ${esc(fund(s.extraTo)?.name || 'Ahorro')} ese mes.</p></div>` : ''; })()}
     <div class="scroll"><table class="t"><thead><tr><th>Cobro</th><th>Bruto</th><th>Pensión</th><th>Impuesto</th><th>NI</th><th>Neto</th></tr></thead><tbody>${months.map(k => { const p = payslip(k), c = S.cycles[k]; return `<tr><td>${MES[+k.split('-')[1] - 1]} ${k.slice(2, 4)}</td><td>${money(p.gross)}</td><td>${money(p.pension)}</td><td>${money(p.tax)}</td><td>${money(p.ni)}</td><td class="b">${c?.income != null ? money(c.income) + ' ✓' : money(p.net)}</td></tr>`; }).join('')}</tbody></table></div>
-    <p class="xs mute">Estimación con código 1257L acumulado, pensión de auto-enrolment sobre ingresos cualificados y tipos 2026/27. Tu nómina real manda: confírmala cada mes en Revisión.</p>
+    <p class="xs mute">Estimación con código 1257L ${(s.taxBasis || 'cumulative') === 'month1' ? 'mes a mes (M1)' : 'acumulado'}, pensión de auto-enrolment sobre ingresos cualificados y tipos 2026/27. Tu nómina real manda: confírmala cada mes en Revisión.</p>
   </div>
   <div class="card" style="display:grid;gap:12px">
     <div class="b">Plan</div>
@@ -634,7 +646,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 1.6 · hecho para ti</p>
+  <p class="xs mute" style="text-align:center">RaMoney 1.7 · hecho para ti</p>
 </section>`;
 };
 
@@ -674,7 +686,7 @@ function after(r) {
   if (r === 'ajustes') {
     $$('[data-set]').forEach(i => i.onchange = () => {
       const k = i.dataset.set, num = ['grossAnnual','payday','pensionPct','prevTaxable','firstExtraDays','efTarget','growth','alpha'].includes(k);
-      S.settings[k] = num ? parseNum(i.value) : i.value.trim();
+      S.settings[k] = num ? parseNum(i.value) : k === 'refundReceived' ? !!i.value : i.value.trim();
       save(); toast('Guardado'); if (k !== 'name' && k !== 'finnhub') render();
     });
   }
@@ -1599,6 +1611,8 @@ function slipResult(key, s) {
   return `${ci ? insightHTML({tone:ci.tone, icon:ci.tone === 'good' ? 'check' : 'alert', title:ci.title, body:ci.body}) : ''}
   <div class="card scroll"><table class="t"><thead><tr><th></th><th>Tu nómina</th><th>Esperado</th><th>Diferencia</th></tr></thead><tbody>${diffs.map(x => `<tr><td>${x.l}</td><td>${money(x.real, 'GBP', true)}</td><td>${money(x.exp, 'GBP', true)}</td><td class="${Math.abs(x.d) > 3 ? (x.k === 'net' || x.k === 'gross' ? (x.d < 0 ? 'neg' : 'pos') : (x.d > 0 ? 'neg' : 'pos')) : 'mute'} b">${Math.abs(x.d) <= 3 ? '✓' : (x.d > 0 ? '+' : '') + money(x.d, 'GBP', true)}</td></tr>`).join('')}</tbody></table></div>
   ${bad.length ? insightHTML({tone:taxOver > 3 ? 'bad' : 'warn', icon:'alert', title:taxOver > 3 ? `Pagas ${money(taxOver, 'GBP', true)} más de impuesto de lo esperado` : 'Hay diferencias con lo esperado', body:taxOver > 3 ? 'Lo más habitual en el primer cobro es un código de emergencia o que no se usó tu P45/Starter Checklist. Si el código no es 1257L, revísalo en tu Personal Tax Account de HMRC: lo pagado de más se devuelve solo en las siguientes nóminas cuando se corrige.' : 'Puede deberse a días extra, horas, beneficios o un porcentaje de pensión distinto. Si no lo entiendes, pregunta a RR. HH.'}) : insightHTML({tone:'good', icon:'check', title:'Tu nómina cuadra', body:'Impuesto, NI y pensión coinciden con lo esperado.'})}
+  ${/(W1|M1|X)$/.test(String(s.code || '').replace(/\s/g, '')) && (S.settings.taxBasis || 'cumulative') !== 'month1' ? `<button class="btn" data-act="setM1">Ajustar la app a cálculo mes a mes</button>` : ''}
+  ${/^1257L$/.test(String(s.code || '').replace(/\s/g, '')) && S.settings.taxBasis === 'month1' ? `<button class="btn" data-act="setCum">Ajustar la app a cálculo acumulado</button>` : ''}
   ${s.net && S.cycles[key]?.income == null ? `<button class="btn ghost" data-act="slipUse" data-arg="${key}">Usar ${money(+s.net, 'GBP', true)} como cobro de ${keyLabel(key)}</button>` : ''}`;
 }
 
@@ -1857,6 +1871,7 @@ function extraInsights2(L) {
   const t = today(), ty = TY(), left = 20000 - sum((S.isa || []).filter(x => TY(parseYMD(x.date)) === ty).map(x => +x.amount));
   const dl = dayDiff(t, tyEnd(ty));
   if (dl <= 45 && (S.isa || []).length && left > 0) L.push({tone:'warn', icon:'cal', title:`Quedan ${dl} días para usar tu ISA`, body:`Te quedan ${money(left)} de margen sin impuestos este año fiscal. Lo que no uses antes del 5 de abril se pierde.`, go:'isa', actLabel:'Ver ISA'});
+  const rf = refundInfo(); if (rf && rf.amount > 50 && !S.settings.refundReceived) L.push({tone:'good', icon:'save', title:`Hacienda te debe unos ${money(rf.amount)}`, body:`Con el cálculo mes a mes pagas de más este año fiscal. Te lo devolverán tras el 5 de abril (normalmente con una carta P800 entre junio y noviembre), o antes si Hacienda corrige tu código. La previsión lo cuenta en ${keyLabel(rf.key)}.`, go:'ajustes', actLabel:'Ver detalle'});
   const fp = S.settings.firstPay;
   if (fp && !S.payslips?.[fp] && curKey() >= fp && S.cycles[fp]?.income != null) L.push({tone:'info', icon:'check', title:'Comprueba tu primera nómina', body:'Es cuando más errores hay en el código fiscal. Copia las cifras de tu payslip y te digo si cuadran.', go:'nomina', actLabel:'Comprobar'});
   const R = S.rates; if (R) { const cur = R.list.find(x => x.id === (R.current || 'monzo')), best = R.list.reduce((a, b) => b.aer > a.aer ? b : a); const bal = fund('ahorro')?.balance || 0; const gain = bal * (best.aer - cur.aer) / 100; if (gain > 60) L.push({tone:'info', icon:'save', title:`Tu ahorro podría rendir ${money(gain)} más al año`, body:`${best.name} paga ${NF2.format(best.aer)} % y tu cuenta ${NF2.format(cur.aer)} %.`, go:'intereses', actLabel:'Comparar'}); }
@@ -1864,6 +1879,8 @@ function extraInsights2(L) {
 }
 Object.assign(ACT, {
   checkSlip: () => { const key = slipKey || planKey(), s = {}; $$('[data-sl]').forEach(i => s[i.dataset.sl] = i.dataset.sl === 'code' ? i.value.trim().toUpperCase() : (i.value === '' ? null : parseNum(i.value))); if (s.gross == null) { toast('Escribe al menos el bruto'); return; } (S.payslips ||= {})[key] = s; save(); $('#slRes').innerHTML = slipResult(key, s); },
+  setM1: () => { S.settings.taxBasis = 'month1'; save(); render(); const rf = refundInfo(); toast(`Ajustado. Hacienda te devolverá unos ${money(rf?.amount || 0)}`); },
+  setCum: () => { S.settings.taxBasis = 'cumulative'; save(); render(); toast('Ajustado a cálculo acumulado'); },
   slipUse: el => { const k = el.dataset.arg, c = cyc(k); c.income = +S.payslips[k].net; save(); render(); toast('Cobro actualizado'); },
   isaAdd: () => isaSheet(),
   isaDel: el => { S.isa = S.isa.filter(x => x.id !== el.dataset.arg); save(); render(); },
