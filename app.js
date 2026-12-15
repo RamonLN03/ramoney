@@ -180,13 +180,13 @@ const taxMonthOf = key => ((+key.split('-')[1] - 4 + 12) % 12) + 1;
 const keyForTM = (ty, k) => { const m = ((k - 1 + 3) % 12) + 1; return `${m >= 4 ? ty : ty + 1}-${pad(m)}`; };
 const grossFor = key => { const s = S.settings, fp = s.firstPay, a = +s.grossAnnual || 0; if (fp && key < fp) return 0; return a / 12 + (fp && key === fp ? a / 365 * (+s.firstExtraDays || 0) : 0); };
 const pensionFor = g => g <= 0 ? 0 : (+S.settings.pensionPct || 0) / 100 * Math.max(0, Math.min(g, TAX.qeU/12) - TAX.qeL/12);
-function payslip(key) { return payslipBasis(key, S.settings.taxBasis || 'cumulative'); }
+function payslip(key) { const a = S.payslips?.[key]; if (a && a.gross != null && a.net != null) return {gross:+a.gross, pension:+a.pension || 0, tax:+a.tax || 0, ni:+a.ni || 0, net:+a.net, actual:true}; return payslipBasis(key, S.settings.taxBasis || 'cumulative'); }
 function payslipBasis(key, basis) {
   const ty = taxYearOf(key), tm = taxMonthOf(key);
   const fp = S.settings.firstPay;
   let cumTaxable = (fp && taxYearOf(fp) === ty) ? (+S.settings.prevTaxable || 0) : 0, cumTax = 0, out = null;
   for (let k = 1; k <= tm; k++) {
-    const kk = keyForTM(ty, k), g = grossFor(kk), pen = pensionFor(g);
+    const kk = keyForTM(ty, k), g = grossFor(kk), pen = (S.settings.pensionStart && kk < S.settings.pensionStart) ? 0 : pensionFor(g);
     cumTaxable += g - pen;
     const taxable = Math.max(0, cumTaxable - TAX.pa * k / 12), b1 = TAX.basic * k / 12;
     const ct = Math.min(taxable, b1) * .2 + Math.max(0, taxable - b1) * .4;
@@ -621,10 +621,11 @@ V.ajustes = () => {
     <div class="grid2"><label class="f">Sueldo bruto anual (£)<input class="inp num" inputmode="decimal" data-set="grossAnnual" value="${esc(s.grossAnnual)}"></label><label class="f">Día de cobro<input class="inp num" inputmode="numeric" data-set="payday" value="${esc(s.payday)}"></label></div>
     <div class="grid2"><label class="f">Pensión (% aportas tú)<input class="inp num" inputmode="decimal" data-set="pensionPct" value="${esc(s.pensionPct)}"></label><label class="f">Primer cobro (AAAA-MM)<input class="inp" data-set="firstPay" value="${esc(s.firstPay)}" placeholder="2026-12"></label></div>
     <label class="f">Días extra en el primer cobro<input class="inp num" inputmode="numeric" data-set="firstExtraDays" value="${esc(s.firstExtraDays)}"></label>
+    <label class="f">Primera nómina con pensión (AAAA-MM)<input class="inp" data-set="pensionStart" value="${esc(s.pensionStart || '')}" placeholder="Ya se descuenta"></label>
     <label class="f">Ingresos con impuestos previos este año fiscal (£)<input class="inp num" inputmode="decimal" data-set="prevTaxable" value="${esc(s.prevTaxable)}"></label>
     <label class="f">Cómo te calcula el impuesto la empresa<select class="inp" data-set="taxBasis"><option value="cumulative" ${(s.taxBasis || 'cumulative') === 'cumulative' ? 'selected' : ''}>Acumulado (código 1257L): pagas menos los primeros meses</option><option value="month1" ${s.taxBasis === 'month1' ? 'selected' : ''}>Mes a mes (1257L M1/W1/X): te lo devuelven después</option></select></label>
     ${(() => { const rf = refundInfo(); return rf ? `<div class="card flat" style="display:grid;gap:8px"><div class="row between"><span class="b">Devolución prevista de Hacienda</span><b class="num pos">${money(rf.amount)}</b></div><div class="grid2"><label class="f">Mes en que la esperas<input class="inp" data-set="refundKey" value="${esc(rf.key)}" placeholder="2027-07"></label><label class="f">¿Ya la has recibido?<select class="inp" data-set="refundReceived"><option value="" ${!s.refundReceived ? 'selected' : ''}>Todavía no</option><option value="1" ${s.refundReceived ? 'selected' : ''}>Sí</option></select></label></div><p class="xs mute">Es la exención de abril a noviembre que no has usado. La previsión la suma a ${esc(fund(s.extraTo)?.name || 'Ahorro')} ese mes.</p></div>` : ''; })()}
-    <div class="scroll"><table class="t"><thead><tr><th>Cobro</th><th>Bruto</th><th>Pensión</th><th>Impuesto</th><th>NI</th><th>Neto</th></tr></thead><tbody>${months.map(k => { const p = payslip(k), c = S.cycles[k]; return `<tr><td>${MES[+k.split('-')[1] - 1]} ${k.slice(2, 4)}</td><td>${money(p.gross)}</td><td>${money(p.pension)}</td><td>${money(p.tax)}</td><td>${money(p.ni)}</td><td class="b">${c?.income != null ? money(c.income) + ' ✓' : money(p.net)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="scroll"><table class="t"><thead><tr><th>Cobro</th><th>Bruto</th><th>Pensión</th><th>Impuesto</th><th>NI</th><th>Neto</th></tr></thead><tbody>${months.map(k => { const p = payslip(k), c = S.cycles[k]; return `<tr><td>${MES[+k.split('-')[1] - 1]} ${k.slice(2, 4)}</td><td>${money(p.gross)}</td><td>${money(p.pension)}</td><td>${money(p.tax)}</td><td>${money(p.ni)}</td><td class="b">${c?.income != null ? money(c.income) + ' ✓' : money(p.net)}${p.actual ? ' *' : ''}</td></tr>`; }).join('')}</tbody></table></div>
     <p class="xs mute">Estimación con código 1257L ${(s.taxBasis || 'cumulative') === 'month1' ? 'mes a mes (M1)' : 'acumulado'}, pensión de auto-enrolment sobre ingresos cualificados y tipos 2026/27. Tu nómina real manda: confírmala cada mes en Revisión.</p>
   </div>
   <div class="card" style="display:grid;gap:12px">
@@ -646,7 +647,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 1.7 · hecho para ti</p>
+  <p class="xs mute" style="text-align:center">RaMoney 1.8 · hecho para ti</p>
 </section>`;
 };
 
@@ -1587,7 +1588,7 @@ function taxCodeInfo(code) {
 }
 let slipKey = null;
 V.nomina = () => {
-  const key = slipKey || planKey(), e = payslip(key), saved = S.payslips?.[key] || {};
+  const key = slipKey || planKey(), e = payslipBasis(key, S.settings.taxBasis || 'cumulative'), saved = S.payslips?.[key] || {};
   const opts = Array.from({length: 6}, (_, i) => addKey(planKey(), i - 3)).filter(k => !S.settings.firstPay || k >= S.settings.firstPay);
   return `<section class="view">
   <div><h1 class="page-title">Comprobador de nómina</h1><p class="page-sub">Copia las cifras de tu payslip y te digo si todo cuadra. En el primer año los errores son habituales.</p></div>
@@ -1603,7 +1604,7 @@ V.nomina = () => {
 </section>`;
 };
 function slipResult(key, s) {
-  const e = payslip(key), rows = [['Bruto', 'gross'], ['Impuesto', 'tax'], ['National Insurance', 'ni'], ['Pensión', 'pension'], ['Neto', 'net']];
+  const e = payslipBasis(key, S.settings.taxBasis || 'cumulative'), rows = [['Bruto', 'gross'], ['Impuesto', 'tax'], ['National Insurance', 'ni'], ['Pensión', 'pension'], ['Neto', 'net']];
   const ci = taxCodeInfo(s.code);
   const diffs = rows.map(([l, k]) => ({l, k, real:+s[k] || 0, exp:e[k], d:(+s[k] || 0) - e[k]}));
   const bad = diffs.filter(x => s[x.k] !== '' && s[x.k] != null && Math.abs(x.d) > 3);
