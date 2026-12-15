@@ -181,17 +181,18 @@ const keyForTM = (ty, k) => { const m = ((k - 1 + 3) % 12) + 1; return `${m >= 4
 const grossFor = key => { const s = S.settings, fp = s.firstPay, a = +s.grossAnnual || 0; if (fp && key < fp) return 0; return a / 12 + (fp && key === fp ? a / 365 * (+s.firstExtraDays || 0) : 0); };
 const pensionFor = g => g <= 0 ? 0 : (+S.settings.pensionPct || 0) / 100 * Math.max(0, Math.min(g, TAX.qeU/12) - TAX.qeL/12);
 function payslip(key) { const a = S.payslips?.[key]; if (a && a.gross != null && a.net != null) return {gross:+a.gross, pension:+a.pension || 0, tax:+a.tax || 0, ni:+a.ni || 0, net:+a.net, actual:true}; return payslipBasis(key, S.settings.taxBasis || 'cumulative'); }
-function payslipBasis(key, basis) {
+function payslipBasis(key, basis, ov) {
   const ty = taxYearOf(key), tm = taxMonthOf(key);
   const fp = S.settings.firstPay;
   let cumTaxable = (fp && taxYearOf(fp) === ty) ? (+S.settings.prevTaxable || 0) : 0, cumTax = 0, out = null;
   for (let k = 1; k <= tm; k++) {
-    const kk = keyForTM(ty, k), g = grossFor(kk), pen = (S.settings.pensionStart && kk < S.settings.pensionStart) ? 0 : pensionFor(g);
+    const kk = keyForTM(ty, k), last = k === tm && ov, g = last && ov.gross != null ? +ov.gross : grossFor(kk);
+    const pen = last && ov.pension != null ? +ov.pension : ((S.settings.pensionStart && kk < S.settings.pensionStart) ? 0 : pensionFor(g));
     cumTaxable += g - pen;
     const taxable = Math.max(0, cumTaxable - TAX.pa * k / 12), b1 = TAX.basic * k / 12;
     const ct = Math.min(taxable, b1) * .2 + Math.max(0, taxable - b1) * .4;
     let tax = ct - cumTax; cumTax = ct;
-    if (basis === 'month1') { const tx = Math.max(0, g - pen - TAX.pa / 12), m1 = TAX.basic / 12; tax = g <= 0 ? 0 : Math.min(tx, m1) * .2 + Math.max(0, tx - m1) * .4; }
+    if (basis === 'month1') { const tx = Math.max(0, Math.floor(g - pen - (TAX.pa + 9) / 12)), m1 = TAX.basic / 12; tax = g <= 0 ? 0 : Math.min(tx, m1) * .2 + Math.max(0, tx - m1) * .4; }
     if (k === tm) {
       const ni = g <= 0 ? 0 : .08 * Math.max(0, Math.min(g, TAX.niUEL/12) - TAX.niPT/12) + .02 * Math.max(0, g - TAX.niUEL/12);
       out = {gross:g, pension:pen, tax, ni, net:g - pen - tax - ni};
@@ -647,7 +648,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 1.8 · hecho para ti</p>
+  <p class="xs mute" style="text-align:center">RaMoney 1.9 · hecho para ti</p>
 </section>`;
 };
 
@@ -1604,14 +1605,18 @@ V.nomina = () => {
 </section>`;
 };
 function slipResult(key, s) {
-  const e = payslipBasis(key, S.settings.taxBasis || 'cumulative'), rows = [['Bruto', 'gross'], ['Impuesto', 'tax'], ['National Insurance', 'ni'], ['Pensión', 'pension'], ['Neto', 'net']];
+  const noPen = s.pension == null || +s.pension === 0;
+  const e = payslipBasis(key, S.settings.taxBasis || 'cumulative', {gross:s.gross, pension:noPen ? 0 : s.pension}), rows = [['Bruto', 'gross'], ['Impuesto', 'tax'], ['National Insurance', 'ni'], ['Pensión', 'pension'], ['Neto', 'net']];
   const ci = taxCodeInfo(s.code);
   const diffs = rows.map(([l, k]) => ({l, k, real:+s[k] || 0, exp:e[k], d:(+s[k] || 0) - e[k]}));
-  const bad = diffs.filter(x => s[x.k] !== '' && s[x.k] != null && Math.abs(x.d) > 3);
+  const worse = x => x.k === 'net' || x.k === 'gross' ? x.d < 0 : x.d > 0;
+  const bad = diffs.filter(x => s[x.k] !== '' && s[x.k] != null && Math.abs(x.d) > 3 && worse(x));
+  const good = diffs.filter(x => (x.k === 'tax' || x.k === 'ni') && s[x.k] != null && x.d < -3);
   const taxOver = diffs.find(x => x.k === 'tax').d;
   return `${ci ? insightHTML({tone:ci.tone, icon:ci.tone === 'good' ? 'check' : 'alert', title:ci.title, body:ci.body}) : ''}
   <div class="card scroll"><table class="t"><thead><tr><th></th><th>Tu nómina</th><th>Esperado</th><th>Diferencia</th></tr></thead><tbody>${diffs.map(x => `<tr><td>${x.l}</td><td>${money(x.real, 'GBP', true)}</td><td>${money(x.exp, 'GBP', true)}</td><td class="${Math.abs(x.d) > 3 ? (x.k === 'net' || x.k === 'gross' ? (x.d < 0 ? 'neg' : 'pos') : (x.d > 0 ? 'neg' : 'pos')) : 'mute'} b">${Math.abs(x.d) <= 3 ? '✓' : (x.d > 0 ? '+' : '') + money(x.d, 'GBP', true)}</td></tr>`).join('')}</tbody></table></div>
-  ${bad.length ? insightHTML({tone:taxOver > 3 ? 'bad' : 'warn', icon:'alert', title:taxOver > 3 ? `Pagas ${money(taxOver, 'GBP', true)} más de impuesto de lo esperado` : 'Hay diferencias con lo esperado', body:taxOver > 3 ? 'Lo más habitual en el primer cobro es un código de emergencia o que no se usó tu P45/Starter Checklist. Si el código no es 1257L, revísalo en tu Personal Tax Account de HMRC: lo pagado de más se devuelve solo en las siguientes nóminas cuando se corrige.' : 'Puede deberse a días extra, horas, beneficios o un porcentaje de pensión distinto. Si no lo entiendes, pregunta a RR. HH.'}) : insightHTML({tone:'good', icon:'check', title:'Tu nómina cuadra', body:'Impuesto, NI y pensión coinciden con lo esperado.'})}
+  ${bad.length ? insightHTML({tone:taxOver > 3 ? 'bad' : 'warn', icon:'alert', title:taxOver > 3 ? `Pagas ${money(taxOver, 'GBP', true)} más de impuesto de lo esperado` : 'Hay diferencias con lo esperado', body:taxOver > 3 && /(W1|M1|X)$/.test(String(s.code || '').replace(/\s/g, '')) ? 'Es por el código mes a mes (X): no es un error de tu nómina y lo pagado de más te lo devolverán. Pulsa «Ajustar la app a cálculo mes a mes» para que la app lo tenga en cuenta.' : taxOver > 3 ? 'Lo más habitual en el primer cobro es un código de emergencia o que no se usó tu P45/Starter Checklist. Si el código no es 1257L, revísalo en tu Personal Tax Account de HMRC: lo pagado de más se devuelve solo en las siguientes nóminas cuando se corrige.' : 'Puede deberse a días extra, horas, beneficios o un porcentaje de pensión distinto. Si no lo entiendes, pregunta a RR. HH.'}) : insightHTML({tone:'good', icon:'check', title:'Tu nómina cuadra', body:good.length ? `Coincide con lo esperado y pagas algo menos en ${good.map(x => `${x.l} (${money(-x.d, 'GBP', true)})`).join(' y ')}, lo que te favorece. Suele ser algún complemento que no cotiza.` : 'Impuesto, NI y pensión coinciden con lo esperado.'})}
+  ${noPen ? insightHTML({tone:'warn', icon:'alert', title:'Aún no te descuentan pensión', body:`Es normal: la empresa puede retrasar la inscripción automática hasta 3 meses. La app ya cuenta con que empiece en ${keyLabel(S.settings.pensionStart || addKey(key, 1))}; puedes cambiarlo en Ajustes.`}) : ''}
   ${/(W1|M1|X)$/.test(String(s.code || '').replace(/\s/g, '')) && (S.settings.taxBasis || 'cumulative') !== 'month1' ? `<button class="btn" data-act="setM1">Ajustar la app a cálculo mes a mes</button>` : ''}
   ${/^1257L$/.test(String(s.code || '').replace(/\s/g, '')) && S.settings.taxBasis === 'month1' ? `<button class="btn" data-act="setCum">Ajustar la app a cálculo acumulado</button>` : ''}
   ${s.net && S.cycles[key]?.income == null ? `<button class="btn ghost" data-act="slipUse" data-arg="${key}">Usar ${money(+s.net, 'GBP', true)} como cobro de ${keyLabel(key)}</button>` : ''}`;
@@ -1879,7 +1884,7 @@ function extraInsights2(L) {
   if (t.getMonth() === 11 && t.getDate() >= 20 || t.getMonth() === 0 && t.getDate() <= 10) L.push({tone:'good', icon:'invest', title:'Tu resumen del año está listo', body:'Mira en qué se fue tu dinero y cuánto has ahorrado.', go:'resumen', actLabel:'Ver resumen'});
 }
 Object.assign(ACT, {
-  checkSlip: () => { const key = slipKey || planKey(), s = {}; $$('[data-sl]').forEach(i => s[i.dataset.sl] = i.dataset.sl === 'code' ? i.value.trim().toUpperCase() : (i.value === '' ? null : parseNum(i.value))); if (s.gross == null) { toast('Escribe al menos el bruto'); return; } (S.payslips ||= {})[key] = s; save(); $('#slRes').innerHTML = slipResult(key, s); },
+  checkSlip: () => { const key = slipKey || planKey(), s = {}; $$('[data-sl]').forEach(i => s[i.dataset.sl] = i.dataset.sl === 'code' ? i.value.trim().toUpperCase() : (i.value === '' ? null : parseNum(i.value))); if (s.gross == null) { toast('Escribe al menos el bruto'); return; } (S.payslips ||= {})[key] = s; if ((s.pension == null || +s.pension === 0) && (!S.settings.pensionStart || S.settings.pensionStart <= key)) S.settings.pensionStart = addKey(key, 1); save(); $('#slRes').innerHTML = slipResult(key, s); },
   setM1: () => { S.settings.taxBasis = 'month1'; save(); render(); const rf = refundInfo(); toast(`Ajustado. Hacienda te devolverá unos ${money(rf?.amount || 0)}`); },
   setCum: () => { S.settings.taxBasis = 'cumulative'; save(); render(); toast('Ajustado a cálculo acumulado'); },
   slipUse: el => { const k = el.dataset.arg, c = cyc(k); c.income = +S.payslips[k].net; save(); render(); toast('Cobro actualizado'); },
