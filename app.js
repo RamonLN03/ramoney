@@ -113,6 +113,7 @@ function load() {
 }
 function migrate(s) {
   const b = blank();
+  if (!s.debtMig) { for (const d of s.debts || []) for (const x of d.schedule || []) if (x.paid && !x.paidOn) { x.paid = false; x.reserved = true; d.paid = Math.max(0, Math.round(((+d.paid || 0) - (+x.amount || 0)) * 100) / 100); } s.debtMig = 1; }
   s.settings = {...b.settings, ...(s.settings || {})};
   for (const k of Object.keys(b)) if (s[k] === undefined) s[k] = b[k];
   return s;
@@ -232,13 +233,19 @@ function defaultDist(key, inc) {
 function transferPlan(key, dist) {
   dist ||= S.cycles[key]?.dist || defaultDist(key);
   const by = {}, add = (acc, v, what) => { if (!(v > 0.005)) return; (by[acc] ||= {acc, v:0, w:[]}); by[acc].v += v; by[acc].w.push(what); };
-  add('monzo', fixedTotal(), 'gastos fijos');
+  for (const f of activeFixed()) add(f.account || 'monzo', toGBP(+f.amount, f.cur), 'gastos fijos');
+  for (const o of Object.values(by)) o.w = [...new Set(o.w)];
   for (const x of debtDue(key)) add(x.d.account || 'monzo', x.gbp, 'pago a ' + x.d.name);
   add('revolut', varFor(key), 'gasto del día a día');
   for (const [id, v] of Object.entries(dist)) { const f = fund(id); if (f) add(f.account || 'monzo', +v || 0, f.name + (f.account === 't212' ? (f.kind === 'invest' ? ' (Stocks ISA)' : ' (Cash ISA)') : '')); }
   const order = a => a === 'monzo' ? 0 : a === 'revolut' ? 1 : 2;
   return Object.values(by).sort((a, b) => order(a.acc) - order(b.acc) || b.v - a.v);
 }
+function payDebt(d) {
+  const nx = (d.schedule || []).find(x => !x.paid); if (!nx) return null;
+  nx.paid = true; nx.reserved = false; nx.paidOn = ymd(today()); d.paid = round2((+d.paid || 0) + (+nx.amount || 0)); save(); return nx;
+}
+const debtReserved = d => (d.schedule || []).filter(x => x.reserved && !x.paid);
 const debtLeft = d => Math.max(0, (+d.total || 0) - (+d.paid || 0));
 const unassigned = key => incomeFor(key) - fixedFor(key) - varFor(key) - allocTotal(allocFor(key));
 const fund = id => S.funds.find(f => f.id === id);
@@ -674,7 +681,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 2.2 · hecho para ti</p>
+  <p class="xs mute" style="text-align:center">RaMoney 2.3 · hecho para ti</p>
 </section>`;
 };
 
@@ -918,7 +925,7 @@ function startCycleSheet() {
       if (prev) for (const [id, v] of Object.entries(prev)) { const f = fund(id); if (f) f.balance = round2(f.balance - v); }
       for (const [id, v] of Object.entries(dist)) { const f = fund(id); if (f) f.balance = round2(f.balance + v); }
       c.income = parseNum($('#inc', sh).value); c.dist = dist;
-      for (const r of debtDue(key)) if (!r.x.paid) { r.x.paid = true; r.d.paid = round2((+r.d.paid || 0) + (+r.x.amount || 0)); }
+      for (const r of debtDue(key)) if (!r.x.paid) r.x.reserved = true;
       c.moved = {}; save(); closeSheet(); sayTransfers(key, true); location.hash = 'ramon'; render(); toast('Nómina confirmada y repartida');
     };
   });
@@ -1100,7 +1107,7 @@ function debtsCard() {
   return `<div class="card" style="display:grid;gap:12px"><div class="row between"><div class="b">Deudas</div><button class="btn ghost sm" data-act="editDebt" data-arg="">Añadir</button></div>
   ${ds.map(d => { const left = debtLeft(d), nx = (d.schedule || []).find(x => !x.paid); return `<button class="item" style="width:100%;text-align:left;padding:0" data-act="editDebt" data-arg="${d.id}"><div class="grow"><div class="row between"><span class="b">${esc(d.name)}</span><span class="num b">${left > 0 ? 'Quedan ' + money(left, d.cur) : '¡Pagada!'}</span></div>
     <div class="mini-bar" style="margin:8px 0 6px"><i style="width:${clamp((+d.paid || 0) / (+d.total || 1) * 100, 0, 100)}%;background:var(--good)"></i></div>
-    <div class="xs mute">${money(+d.paid || 0, d.cur)} pagados de ${money(+d.total || 0, d.cur)}${nx ? ` · Próximo: ${money(+nx.amount, d.cur)} en ${keyLabel(nx.key)} (≈ ${money(toGBP(+nx.amount, d.cur))})` : ''}</div></div></button>`; }).join('')}
+    <div class="xs mute">${money(+d.paid || 0, d.cur)} pagados de ${money(+d.total || 0, d.cur)}${nx ? (nx.reserved ? ` · <b style="color:var(--ink)">${money(+nx.amount, d.cur)} apartados en ${esc(accName(d.account || 'monzo'))}</b>, pendientes de enviar` : ` · Próximo: ${money(+nx.amount, d.cur)} en ${keyLabel(nx.key)} (≈ ${money(toGBP(+nx.amount, d.cur))})`) : ''}</div></div></button>`; }).join('')}
   <p class="xs mute">Cada pago se descuenta solo al repartir la nómina de ese mes, como un gasto fijo más.</p></div>`;
 }
 function monthPlanCard() {
@@ -1113,7 +1120,7 @@ function monthPlanCard() {
 function debtSheet(id) {
   const d0 = (S.debts || []).find(x => x.id === id), isNew = !d0;
   const d = d0 ? JSON.parse(JSON.stringify(d0)) : {id:'d' + uid(), name:'', cur:'EUR', total:0, paid:0, schedule:[{key:planKey(), amount:0}]};
-  const rows = () => d.schedule.map((x, i) => `<div class="row" style="gap:8px"><select class="inp" data-sk="${i}">${Array.from({length:24}, (_, j) => addKey(planKey(), j - 2)).map(k => `<option value="${k}" ${k === x.key ? 'selected' : ''}>${keyLabel(k)}</option>`).join('')}</select><input class="inp num" style="width:110px" inputmode="decimal" data-sa="${i}" value="${esc(x.amount)}"><span class="xs ${x.paid ? 'pos' : 'mute'}" style="width:54px">${x.paid ? 'Pagado' : ''}</span></div>`).join('');
+  const rows = () => d.schedule.map((x, i) => `<div class="row" style="gap:8px"><select class="inp" data-sk="${i}">${Array.from({length:24}, (_, j) => addKey(planKey(), j - 2)).map(k => `<option value="${k}" ${k === x.key ? 'selected' : ''}>${keyLabel(k)}</option>`).join('')}</select><input class="inp num" style="width:110px" inputmode="decimal" data-sa="${i}" value="${esc(x.amount)}"><span class="xs ${x.paid ? 'pos' : 'mute'}" style="width:62px">${x.paid ? 'Pagado' : x.reserved ? 'Apartado' : ''}</span></div>`).join('');
   openSheet(`<h2>${isNew ? 'Nueva deuda' : esc(d.name)}</h2>
     <div class="grid2"><label class="f">Con quién<input class="inp" id="dn" value="${esc(d.name)}" placeholder="Mamá"></label><label class="f">Moneda<select class="inp" id="dc"><option value="EUR" ${d.cur === 'EUR' ? 'selected' : ''}>€</option><option value="GBP" ${d.cur === 'GBP' ? 'selected' : ''}>£</option></select></label></div>
     <div class="grid2"><label class="f">Total<input class="inp num" id="dt" inputmode="decimal" value="${esc(d.total)}"></label><label class="f">Ya pagado<input class="inp num" id="dp" inputmode="decimal" value="${esc(d.paid)}"></label></div>
@@ -1124,7 +1131,7 @@ function debtSheet(id) {
     const read = () => { d.name = $('#dn', sh).value.trim(); d.cur = $('#dc', sh).value; d.total = parseNum($('#dt', sh).value); d.paid = parseNum($('#dp', sh).value); $$('[data-sk]', sh).forEach(e => d.schedule[+e.dataset.sk].key = e.value); $$('[data-sa]', sh).forEach(e => d.schedule[+e.dataset.sa].amount = parseNum(e.value)); };
     $('#addr', sh).onclick = () => { read(); const last = d.schedule[d.schedule.length - 1]; d.schedule.push({key:last ? addKey(last.key, 1) : planKey(), amount:0}); $('#srows', sh).innerHTML = rows(); };
     $('#sv', sh).onclick = () => { read(); if (!d.name) { toast('Ponle un nombre'); return; } d.schedule = d.schedule.filter(x => +x.amount > 0).sort((a, b) => a.key < b.key ? -1 : 1); S.debts ||= []; if (isNew) S.debts.push(d); else Object.assign(d0, d); save(); closeSheet(); render(); toast('Deuda guardada'); };
-    const pay = $('#pay', sh); if (pay) pay.onclick = () => { const nx = d0.schedule.find(x => !x.paid); if (!nx) { toast('No quedan pagos pendientes'); return; } nx.paid = true; d0.paid = round2((+d0.paid || 0) + (+nx.amount || 0)); save(); closeSheet(); render(); toast(`Apuntado: ${money(+nx.amount, d0.cur)} a ${d0.name}`); };
+    const pay = $('#pay', sh); if (pay) pay.onclick = () => { const nx = payDebt(d0); if (!nx) { toast('No quedan pagos pendientes'); return; } closeSheet(); render(); toast(`Apuntado: ${money(+nx.amount, d0.cur)} a ${d0.name}`); };
     const dl = $('#dl', sh); if (dl) dl.onclick = () => confirmSheet('¿Eliminar esta deuda?', 'Se quitarán sus pagos previstos del plan.', 'Eliminar', () => { S.debts = S.debts.filter(x => x !== d0); save(); render(); }, true);
   });
 }
@@ -1581,7 +1588,7 @@ function paperPosSheet(sym) {
 function moreSheet() {
   const G = [
     ['Herramientas', [['ramon', 'sub', 'Ramón', 'Tu asistente de gastos'], ['tickets', 'receipt', 'Tickets y garantías', 'Foto, gasto automático y plazos'], ['simulador', 'sim', 'Simulador', '¿Y si cambia el alquiler o llega el bonus?'], ['viajes', 'travel', 'Viajes', 'Vuelos a España y cuándo comprar'], ['practica', 'invest', 'Bolsa de práctica', 'Invierte RaPoints a precios reales']]],
-    ['Tu dinero', [['patrimonio', 'save', 'Patrimonio', 'Libras y euros en una cifra'], ['resumen', 'cal', 'Resumen anual', 'Tu año en números'], ['intereses', 'bulb', 'Intereses', 'Compara tu cuenta de ahorro'], ['pension', 'buffer', 'Pensión', 'Aportaciones y proyección']]],
+    ['Tu dinero', [['cuentas', 'swap', 'Dónde está mi dinero', 'Cada cuenta y cada bote'], ['patrimonio', 'save', 'Patrimonio', 'Libras y euros en una cifra'], ['resumen', 'cal', 'Resumen anual', 'Tu año en números'], ['intereses', 'bulb', 'Intereses', 'Compara tu cuenta de ahorro'], ['pension', 'buffer', 'Pensión', 'Aportaciones y proyección']]],
     ['Reino Unido', [['nomina', 'check', 'Comprobar nómina', 'Código fiscal e impuestos'], ['isa', 'invest', 'ISA', 'Tu límite de 20.000 £'], ['credito', 'sub', 'Historial de crédito', 'Pasos para construirlo']]],
     ['App', [['avisos', 'cal', 'Notificaciones', 'Domingo, cierre y cobro'], ['seguridad', 'lock', 'Bloqueo', 'Huella o PIN'], ['copia', 'save', 'Copia cifrada', 'Guárdala en Google Drive'], ['ajustes', 'gear', 'Ajustes', 'Nómina, plan y datos']]],
   ];
@@ -1829,6 +1836,29 @@ function netWorth() {
   return {total:funds + hold + pen - debt, funds, hold, pen, eur, debt, gbp:funds - eur + hold + pen - debt};
 }
 function snapNW() { const k = ymd(today()).slice(0, 7), v = round2(netWorth().total); S.nw ||= {}; if (S.nw[k] !== v) { S.nw[k] = v; save(); } }
+function moneyMap() {
+  const key = curKey(), [, end] = cycleRange(key), t = today();
+  const out = S.accounts.map(a => ({a, rows:[]}));
+  const acc = id => out.find(o => o.a.id === id) || out[0];
+  for (const f of S.funds) acc(f.account).rows.push({name:f.name, color:f.color, v:+f.balance || 0, cur:f.cur, act:'editFund', arg:f.id, hint:f.account === 't212' ? (f.kind === 'invest' ? 'Stocks ISA' : 'Cash ISA') : ''});
+  const fx = activeFixed().map(f => { const d = new Date(t.getFullYear(), t.getMonth(), +f.day || 1); if (d < t) d.setMonth(d.getMonth() + 1); return {f, d}; }).filter(x => x.d <= end);
+  const byAcc = {}; fx.forEach(x => (byAcc[x.f.account || 'monzo'] ||= []).push(x));
+  for (const [id, l] of Object.entries(byAcc)) acc(id).rows.push({name:'Gastos fijos por pagar', color:'#8A8FA8', v:round2(sum(l.map(x => toGBP(+x.f.amount, x.f.cur)))), cur:'GBP', hint:l.map(x => x.f.name.split(' (')[0]).slice(0, 3).join(', ') + (l.length > 3 ? '…' : ''), act:'go', arg:'gastos'});
+  for (const d of S.debts || []) { const r = debtReserved(d); if (r.length) acc(d.account || 'monzo').rows.push({name:'Para ' + d.name, color:'#E35BB8', v:sum(r.map(x => +x.amount)), cur:d.cur, hint:'apartado, pendiente de enviar', act:'editDebt', arg:d.id}); }
+  if (S.cycles[key]?.income != null || S.cycles[key]?.dist) { const pr = projection(key); acc('revolut').rows.push({name:'Gasto del mes que te queda', color:'#B7B9C9', v:round2(Math.max(0, pr.est - pr.spent)), cur:'GBP', hint:`de ${money(pr.est)} hasta el día ${PD()}`, act:'go', arg:'gastos'}); }
+  out.forEach(o => o.total = sum(o.rows.map(r => toGBP(r.v, r.cur))));
+  return out.filter(o => o.rows.length);
+}
+V.cuentas = () => {
+  const m = moneyMap(), tot = sum(m.map(o => o.total));
+  return `<section class="view">
+  <div><h1 class="page-title">Dónde está mi dinero</h1><p class="page-sub">Cada cuenta y cada bote, tal como lo tienes en tus bancos.</p></div>
+  <div class="hero"><div class="label">Total en tus cuentas</div><div class="big num">${money(tot)}</div><div class="label">${m.map(o => `${esc(o.a.name)} ${money(o.total)}`).join(' · ')}</div></div>
+  ${m.map(o => `<div class="card list" style="padding-block:4px"><div class="row between" style="padding:12px 0 6px"><div><div class="b">${esc(o.a.name)}</div><div class="xs mute">${esc(o.a.role || '')}</div></div><b class="num">${money(o.total)}</b></div>
+    ${o.rows.map(r => `<button class="item" ${r.act === 'go' ? `data-go="${r.arg}"` : `data-act="${r.act}" data-arg="${r.arg}"`}><i class="dot" style="background:${r.color}"></i><div class="grow"><div class="t">${esc(r.name)}</div>${r.hint ? `<div class="s">${esc(r.hint)}</div>` : ''}</div><div class="v num">${money(r.v, r.cur, true)}</div></button>`).join('')}</div>`).join('')}
+  <p class="xs mute">Si un saldo no coincide con tu banco, tócalo y corrígelo. Los fijos y el gasto del mes se calculan solos con tu plan y lo que apuntas.</p>
+</section>`;
+};
 V.patrimonio = () => {
   snapNW();
   const nw = netWorth(), hist = Object.entries(S.nw || {}).sort();
@@ -2230,9 +2260,20 @@ function handle(text) {
   if (/^(olvida|borra la regla( de)?)\s+/i.test(t)) { const k = merchantKey(t.replace(/^(olvida|borra la regla( de)?)\s+/i, '')); if (S.rules?.[k]) { delete S.rules[k]; save(); say(`Olvidado: ya no sé qué es <b>${esc(k)}</b>.`); } else say('No tenía ninguna regla con ese nombre.'); return; }
   if (/^(deshacer|deshaz|borra lo ultimo|borra lo último)/i.test(n)) { if (lastBatch?.length) { lastBatch.forEach(id => { const x = S.tx.find(y => y.id === id); if (x) undoFundEffect(x); }); S.tx = S.tx.filter(x => !lastBatch.includes(x.id)); save(); say(`Hecho, he borrado los ${lastBatch.length} últimos.`); lastBatch = null; } else say('No hay nada reciente que deshacer.'); return; }
   if (/(cuanto|que) me queda|cuanto llevo|como voy/.test(n)) { const pr = projection(curKey()); say(`Te quedan <b>${money(Math.max(0, pr.est - pr.spent))}</b> de gasto variable hasta el día ${PD()}.<br>${pr.rows.map(r => `${esc(r.b.name)}: ${money(Math.max(0, r.est - r.spent))}`).join(' · ')}`); return; }
+  if (/(he pagado|le he (dado|mandado|enviado|pagado)|ya (le )?pague)/.test(n) && (S.debts || []).length) {
+    const d = S.debts.find(x => n.includes(norm(x.name))) || (S.debts.length === 1 ? S.debts[0] : null);
+    if (!d) { say(`¿A quién? Tienes deudas con ${S.debts.map(x => esc(x.name)).join(', ')}.`); return; }
+    const nx = payDebt(d); if (!nx) { say(`No te queda nada pendiente con ${esc(d.name)}. ¡Deuda saldada! 🎉`); return; }
+    const left = debtLeft(d), nn = d.schedule.find(x => !x.paid);
+    say(`¡Apuntado! ${money(+nx.amount, d.cur)} a ${esc(d.name)}. ${left > 0 ? `Te quedan <b>${money(left, d.cur)}</b>${nn ? `; el próximo pago es de ${money(+nn.amount, d.cur)} en ${keyLabel(nn.key)}` : ''}.` : '<b>¡Deuda saldada!</b> 🎉'}`); return;
+  }
+  if (/(donde (esta|tengo)|cuanto tengo|mis cuentas|mis botes|mis pots|saldo)/.test(n)) {
+    const m = moneyMap();
+    say(`Así tienes tu dinero ahora mismo:<br>${m.map(o => `<b>${esc(o.a.name)}</b>: ${money(o.total)}<br><span class="xs mute">${o.rows.map(r => `${esc(r.name)} ${money(r.v, r.cur)}`).join(' · ')}</span>`).join('<br>')}<br><button class="btn ghost sm" style="margin-top:8px" data-go="cuentas">Ver el detalle</button>`); return;
+  }
   if (/(transferencia|transfiero|mover|muevo|movimientos de la nomina|reparto|reparte|a donde|adonde|donde (va|van|pongo|meto|mando)|que (mando|envio|paso)|he cobrado|me han pagado|cobro)/.test(n)) { sayTransfers(planKey()); return; }
   if (/^(reglas|que sabes|lo que sabes)/.test(n)) { const R = Object.entries(S.rules || {}); say(R.length ? 'Esto es lo que me has enseñado:<br>' + R.map(([k, v]) => `<b>${esc(k)}</b> → ${esc(targetName(v))}`).join('<br>') : 'Aún no me has enseñado nada. Dime por ejemplo "Sainsbury\'s es comida".'); return; }
-  if (/^(ayuda|help|que puedes hacer)/.test(n)) { say('Puedo:<br>• Apuntar gastos: "café 3,40", "cena 45 el viernes y taxi 12"<br>• Leer tu extracto CSV de Monzo o Revolut sin duplicar nada<br>• Aprender: "Sainsbury\'s es comida", "Uber va a transporte"<br>• Decirte cuánto te queda: "¿cuánto me queda?"<br>• Decirte qué mover a cada cuenta al cobrar: "¿qué transfiero?"<br>• Deshacer lo último: "deshacer"', {chips:[['Subir extracto', 'pickCSV']]}); return; }
+  if (/^(ayuda|help|que puedes hacer)/.test(n)) { say('Puedo:<br>• Apuntar gastos: "café 3,40", "cena 45 el viernes y taxi 12"<br>• Leer tu extracto CSV de Monzo o Revolut sin duplicar nada<br>• Aprender: "Sainsbury\'s es comida", "Uber va a transporte"<br>• Decirte cuánto te queda: "¿cuánto me queda?"<br>• Decirte qué mover a cada cuenta al cobrar: "¿qué transfiero?"<br>• Enseñarte dónde está tu dinero: "¿dónde tengo mi dinero?"<br>• Apuntar un pago de una deuda: "le he pagado a mamá"<br>• Deshacer lo último: "deshacer"', {chips:[['Subir extracto', 'pickCSV']]}); return; }
   const items = parsePhrase(t);
   if (!items.length) { say('No he encontrado ningún importe. Prueba con algo como <b>"super 23,50"</b> o <b>"copas 30 el sábado"</b>.'); return; }
   items.forEach(it => { it.dup = !!findDup(it); if (it.dup) it.on = false; });
