@@ -230,6 +230,23 @@ function defaultDist(key, inc) {
   const AL = allocFor(key), extra = (inc ?? incomeFor(key)) - fixedFor(key) - varFor(key) - allocTotal(AL);
   return Object.fromEntries(S.funds.filter(f => f.cur === 'GBP').map(f => [f.id, round2((AL[f.id] || 0) + (f.id === S.settings.extraTo ? extra : 0))]));
 }
+function confirmCobro(key, inc, dist) {
+  const c = cyc(key), prev = c.dist;
+  const first = !prev && !Object.entries(S.cycles).some(([k, x]) => k !== key && x.dist);
+  if (prev) for (const [id, v] of Object.entries(prev)) { const f = fund(id); if (f) f.balance = round2(f.balance - v); }
+  const kept = [];
+  for (const [id, v] of Object.entries(dist)) {
+    const f = fund(id); if (!f) continue;
+    // Primer cobro: si ya pusiste el saldo a mano, no se suma dos veces
+    if (first && +f.balance > 0 && Math.abs(+f.balance - v) <= Math.max(2, v * .02)) { kept.push(f.name); continue; }
+    f.balance = round2(f.balance + v);
+  }
+  c.income = round2(inc); c.dist = dist;
+  for (const r of debtDue(key)) if (!r.x.paid) r.x.reserved = true;
+  if (!prev) c.moved = {};
+  save();
+  return {kept};
+}
 function transferPlan(key, dist) {
   dist ||= S.cycles[key]?.dist || defaultDist(key);
   const by = {}, add = (acc, v, what) => { if (!(v > 0.005)) return; (by[acc] ||= {acc, v:0, w:[]}); by[acc].v += v; by[acc].w.push(what); };
@@ -264,8 +281,8 @@ function projection(key = curKey()) {
     return {b, spent, est, pace, proj: Math.max(spent, proj)};
   });
   const est = sum(rows.map(r => r.est)), spent = sum(rows.map(r => r.spent)), proj = sum(rows.map(r => r.proj));
-  const target = savingsTarget();
-  const projSave = target + (est - proj) + unassigned(key);
+  const al = allocFor(key), target = Math.max(0, sum(S.funds.filter(f => f.kind === 'save' || f.kind === 'invest').map(f => al[f.id] || 0)) + unassigned(key));
+  const projSave = target + (est - proj);
   return {rows, est, spent, proj, frac, target, projSave, ratio: target > 0 ? projSave / target : 1};
 }
 function forecast(H) {
@@ -480,7 +497,10 @@ V.inicio = () => {
   </div>` : '';
   return `<section class="view">
   <div><h1 class="page-title">${hi}${S.settings.name ? ', ' + esc(S.settings.name) : ''}</h1><p class="page-sub">${DIA[t.getDay()]}, ${t.getDate()} de ${MESL[t.getMonth()]} · ciclo ${rangeLabel(key)}</p></div>
-  ${heroHTML}${preStart() ? '' : `<div class="hero">
+  ${heroHTML}${!preStart() && !S.cycles[planKey()]?.dist ? `<div class="card paycta">
+    <div class="row" style="gap:12px">${RAMON_HEAD(46)}<div class="grow"><div class="b">¿Ya has cobrado la nómina de ${keyLabel(planKey())}?</div><div class="small mute">Pon lo que te ha llegado y te la reparto entre tus fondos y cuentas.</div></div></div>
+    <div class="btns"><button class="btn" data-act="startCycle">He cobrado</button><button class="btn ghost" data-act="askCobro">Díselo a Ramón</button></div>
+  </div>` : ''}${preStart() ? '' : `<div class="hero">
     <div class="label">Puedes gastar hasta el día de cobro</div>
     <div class="big num">${money(Math.max(0, left), 'GBP', false)}</div>
     <div class="label">${left >= 0 ? `de ${money(pr.est)} en gasto variable` : `te has pasado ${money(-left)}`}</div>
@@ -622,7 +642,7 @@ V.revision = () => {
   ${pend.map(k => `<div class="insight warn"><span class="ic">${icon('alert')}</span><div><h3>Falta cerrar ${keyLabel(k)}</h3><p>Hasta que lo cierres, la previsión usa lo planeado en lugar de lo real.</p><button class="act" data-act="closeCycle" data-arg="${k}">Cerrar ${keyLabel(k)} ›</button></div></div>`).join('')}
   <div class="card" style="display:grid;gap:12px">
     <div class="row"><span class="swatch" style="background:${cp.income != null ? 'var(--good)' : 'var(--brand)'}">${icon(cp.income != null ? 'check' : 'cal')}</span><div class="grow"><div class="b">1 · Cobro y reparto</div><div class="small mute">${cp.income != null ? `Confirmado: ${money(cp.income, 'GBP', true)}` : `Previsto: ${money(incomeFor(pk), 'GBP', true)} el ${PD()} de ${MESL[+pk.split('-')[1] - 1]}`}</div></div></div>
-    <button class="btn ${cp.income != null ? 'ghost' : ''}" data-act="startCycle">${cp.income != null ? 'Revisar cobro y reparto' : 'He cobrado: repartir'}</button>
+    <button class="btn ${cp.dist ? 'ghost' : ''}" data-act="startCycle">${cp.dist ? 'Revisar cobro y reparto' : 'He cobrado: repartir'}</button>
   </div>
   <div class="card" style="display:grid;gap:12px">
     <div class="row"><span class="swatch" style="background:${S.weeks[wk] ? 'var(--good)' : 'var(--brand)'}">${icon(S.weeks[wk] ? 'check' : 'sub')}</span><div class="grow"><div class="b">2 · Revisión del domingo</div><div class="small mute">${S.weeks[wk] ? 'Hecha esta semana' : 'Apunta lo que has gastado esta semana'}</div></div></div>
@@ -681,7 +701,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 2.3 · hecho para ti</p>
+  <p class="xs mute" style="text-align:center">RaMoney 2.4 · hecho para ti</p>
 </section>`;
 };
 
@@ -922,11 +942,8 @@ function startCycleSheet() {
     draw();
     $('#ok', sh).onclick = () => {
       const dist = Object.fromEntries($$('[data-f]', sh).map(i => [i.dataset.f, parseNum(i.value)]));
-      if (prev) for (const [id, v] of Object.entries(prev)) { const f = fund(id); if (f) f.balance = round2(f.balance - v); }
-      for (const [id, v] of Object.entries(dist)) { const f = fund(id); if (f) f.balance = round2(f.balance + v); }
-      c.income = parseNum($('#inc', sh).value); c.dist = dist;
-      for (const r of debtDue(key)) if (!r.x.paid) r.x.reserved = true;
-      c.moved = {}; save(); closeSheet(); sayTransfers(key, true); location.hash = 'ramon'; render(); toast('Nómina confirmada y repartida');
+      const r = confirmCobro(key, parseNum($('#inc', sh).value), dist);
+      closeSheet(); sayTransfers(key, true, r.kept); location.hash = 'ramon'; render(); toast('Nómina confirmada y repartida');
     };
   });
 }
@@ -1995,6 +2012,7 @@ function extraInsights2(L) {
 Object.assign(ACT, {
   checkSlip: () => { const key = slipKey || planKey(), s = {}; $$('[data-sl]').forEach(i => s[i.dataset.sl] = i.dataset.sl === 'code' ? i.value.trim().toUpperCase() : (i.value === '' ? null : parseNum(i.value))); if (s.gross == null) { toast('Escribe al menos el bruto'); return; } (S.payslips ||= {})[key] = s; if ((s.pension == null || +s.pension === 0) && (!S.settings.pensionStart || S.settings.pensionStart <= key)) S.settings.pensionStart = addKey(key, 1); save(); $('#slRes').innerHTML = slipResult(key, s); },
   editDebt: id => debtSheet(id),
+  askCobro: () => { say(`¿Cuánto te ha llegado? Escríbeme <b>"he cobrado ${NF2.format(round2(S.cycles[planKey()]?.income ?? payslip(planKey()).net))}"</b> (con tu cifra real) y lo reparto yo solo.`); location.hash = 'ramon'; },
   delMonthPlan: k => { delete S.monthPlan[k]; save(); render(); toast('Ese mes vuelve al plan normal'); },
   setM1: () => { S.settings.taxBasis = 'month1'; save(); render(); const rf = refundInfo(); toast(`Ajustado. Hacienda te devolverá unos ${money(rf?.amount || 0)}`); },
   setCum: () => { S.settings.taxBasis = 'cumulative'; save(); render(); toast('Ajustado a cálculo acumulado'); },
@@ -2221,11 +2239,11 @@ function xferCard(key) {
   ${toMove.map(o => `<div class="rrow ${mv[o.acc] ? 'off' : ''}"><button class="rchk ${mv[o.acc] ? 'on' : ''}" data-act="rMoved" data-arg="${key}|${o.acc}" aria-label="Hecho">${icon('check')}</button><div class="grow"><div class="b small">Mueve a ${esc(accName(o.acc))}</div><div class="xs mute">${esc(o.w.join(', '))}</div></div><b class="num">${money(o.v, 'GBP', true)}</b></div>`).join('')}
   <div class="xs mute" style="padding:8px 6px 2px">${done === toMove.length && toMove.length ? '¡Todo movido! Tu dinero ya está donde tiene que estar.' : `Marca cada transferencia cuando la hagas (${done}/${toMove.length}).`}</div></div>`;
 }
-function sayTransfers(key, fresh) {
+function sayTransfers(key, fresh, kept) {
   key ||= planKey();
   const c = S.cycles[key];
   if (!c?.dist && c?.income == null) { say(`Aún no has confirmado el cobro de ${keyLabel(key)}. Cuando lo hagas te digo exactamente qué mover a cada cuenta. Si quieres, te enseño ya el reparto previsto:`); }
-  else say(fresh ? `¡Nómina repartida! Ahora toca mover el dinero. La nómina te llega a <b>${esc(accName('monzo'))}</b>; desde ahí haz esto:` : `Esto es lo que toca mover con la nómina de ${keyLabel(key)}:`);
+  else say(fresh ? `¡Nómina repartida! ${kept?.length ? `(${esc(kept.join(' y '))}: ya lo habías puesto a mano, no lo he sumado otra vez.) ` : ''}Ahora toca mover el dinero. La nómina te llega a <b>${esc(accName('monzo'))}</b>; desde ahí haz esto:` : `Esto es lo que toca mover con la nómina de ${keyLabel(key)}:`);
   CHAT.push({who:'r', html:xferCard(key), xfer:key, card:false});
 }
 function refreshXfer() { CHAT.forEach(m => { if (m.xfer) m.html = xferCard(m.xfer); }); render(); }
@@ -2241,6 +2259,16 @@ function handle(text) {
   const t = text.trim(); if (!t) return;
   me(t);
   const n = norm(t);
+  if (/(he cobrado|me han pagado|me han ingresado|ya cobre|cobre|me ha llegado la nomina|nomina de)/.test(n)) {
+    const key = planKey(), c = S.cycles[key], m = t.match(/(\d[\d.,]*\d|\d)/), inc = m ? parseNum(m[1]) : 0;
+    if (inc > 100) {
+      const dist = defaultDist(key, inc), r = confirmCobro(key, inc, dist);
+      say(`¡Perfecto! He apuntado <b>${money(inc, 'GBP', true)}</b> como nómina de ${keyLabel(key)} y la he repartido:<br>${Object.entries(dist).filter(([, v]) => v > 0).map(([id, v]) => `${esc(fund(id)?.name || id)}: <b>${money(v, 'GBP', true)}</b>`).join(' · ')}${r.kept.length ? `<br><span class="xs mute">${esc(r.kept.join(' y '))} ya lo tenías puesto a mano, así que no lo he sumado otra vez.</span>` : ''}<br><button class="btn ghost sm" style="margin-top:8px" data-act="startCycle">Cambiar el reparto</button>`);
+      sayTransfers(key); return;
+    }
+    if (c?.dist) { sayTransfers(key); return; }
+    say(`¿Cuánto te ha llegado? Dímelo así: <b>"he cobrado ${NF2.format(round2(c?.income ?? payslip(key).net))}"</b> y lo reparto yo solo.<br><button class="btn ghost sm" style="margin-top:8px" data-act="startCycle">Prefiero hacerlo a mano</button>`); return;
+  }
   // Correcciones: "Sainsbury's es comida", "X significa ocio", "X va a viajes"
   const cm = t.match(/^(.+?)\s+(?:es|son|significa|significan|va a|van a|=|->|→|cuenta como|ponlo en|en)\s+(.+)$/i);
   if (cm && !/\d/.test(cm[1]) && !/\d/.test(cm[2])) {
@@ -2271,7 +2299,7 @@ function handle(text) {
     const m = moneyMap();
     say(`Así tienes tu dinero ahora mismo:<br>${m.map(o => `<b>${esc(o.a.name)}</b>: ${money(o.total)}<br><span class="xs mute">${o.rows.map(r => `${esc(r.name)} ${money(r.v, r.cur)}`).join(' · ')}</span>`).join('<br>')}<br><button class="btn ghost sm" style="margin-top:8px" data-go="cuentas">Ver el detalle</button>`); return;
   }
-  if (/(transferencia|transfiero|mover|muevo|movimientos de la nomina|reparto|reparte|a donde|adonde|donde (va|van|pongo|meto|mando)|que (mando|envio|paso)|he cobrado|me han pagado|cobro)/.test(n)) { sayTransfers(planKey()); return; }
+  if (/(transferencia|transfiero|mover|muevo|movimientos de la nomina|reparto|reparte|a donde|adonde|donde (va|van|pongo|meto|mando)|que (mando|envio|paso)|cobro)/.test(n)) { sayTransfers(planKey()); return; }
   if (/^(reglas|que sabes|lo que sabes)/.test(n)) { const R = Object.entries(S.rules || {}); say(R.length ? 'Esto es lo que me has enseñado:<br>' + R.map(([k, v]) => `<b>${esc(k)}</b> → ${esc(targetName(v))}`).join('<br>') : 'Aún no me has enseñado nada. Dime por ejemplo "Sainsbury\'s es comida".'); return; }
   if (/^(ayuda|help|que puedes hacer)/.test(n)) { say('Puedo:<br>• Apuntar gastos: "café 3,40", "cena 45 el viernes y taxi 12"<br>• Leer tu extracto CSV de Monzo o Revolut sin duplicar nada<br>• Aprender: "Sainsbury\'s es comida", "Uber va a transporte"<br>• Decirte cuánto te queda: "¿cuánto me queda?"<br>• Decirte qué mover a cada cuenta al cobrar: "¿qué transfiero?"<br>• Enseñarte dónde está tu dinero: "¿dónde tengo mi dinero?"<br>• Apuntar un pago de una deuda: "le he pagado a mamá"<br>• Deshacer lo último: "deshacer"', {chips:[['Subir extracto', 'pickCSV']]}); return; }
   const items = parsePhrase(t);

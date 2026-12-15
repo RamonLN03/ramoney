@@ -243,3 +243,6 @@ table.t th{color:var(--mute);font-weight:700}
 .rpromo svg.ramon{flex:none}
 .rbtn svg,.tile .rhead svg,.rhead svg{fill:initial;stroke:none;stroke-width:initial}
 .rbtn .rhead svg{width:61px!important;height:87px!important}
+
+.paycta{display:grid;gap:12px;border:2px solid var(--brand);background:linear-gradient(135deg,var(--brand-soft),var(--card))}
+.paycta .rbtn svg,.paycta svg{flex:none}
