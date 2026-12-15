@@ -660,7 +660,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 2.0 · hecho para ti</p>
+  <p class="xs mute" style="text-align:center">RaMoney 2.1 · hecho para ti</p>
 </section>`;
 };
 
@@ -881,7 +881,7 @@ function startCycleSheet() {
     <div><div class="small b mute" style="margin-bottom:6px">Reparto a tus fondos</div><div class="list" id="dist"></div></div>
     <div class="row between card flat" style="padding:12px 14px"><span class="b">Queda sin repartir</span><b class="num" id="rest"></b></div>
     <button class="btn" id="ok">${prev ? 'Actualizar reparto' : 'Confirmar y repartir'}</button>
-    <p class="xs mute">Haz luego las transferencias en tu banco: fijos y ahorro en Monzo, gasto variable a Revolut.</p>`, sh => {
+    <div class="card flat" style="display:grid;gap:6px"><div class="small b mute">Dónde va cada libra</div><div id="xfer" style="display:grid;gap:4px"></div></div>`, sh => {
     const vals = {};
     const draw = () => {
       const inc = parseNum($('#inc', sh).value);
@@ -894,7 +894,13 @@ function startCycleSheet() {
       $$('[data-f]', sh).forEach(i => i.oninput = () => { vals[i.dataset.f] = parseNum(i.value); rest(); });
       rest();
     };
-    const rest = () => { const inc = parseNum($('#inc', sh).value); const d = sum($$('[data-f]', sh).map(i => parseNum(i.value))); const r = inc - fixedFor(key) - varFor(key) - d; $('#rest', sh).textContent = money(r, 'GBP', true); $('#rest', sh).className = 'num ' + (r < -1 ? 'neg' : ''); };
+    const rest = () => { const inc = parseNum($('#inc', sh).value); const d = sum($$('[data-f]', sh).map(i => parseNum(i.value))); const r = inc - fixedFor(key) - varFor(key) - d; $('#rest', sh).textContent = money(r, 'GBP', true); $('#rest', sh).className = 'num ' + (r < -1 ? 'neg' : '');
+      const by = {}; const add = (acc, v, what) => { if (!(v > 0)) return; (by[acc] ||= {v:0, w:[]}); by[acc].v += v; by[acc].w.push(what); };
+      add('monzo', fixedTotal(), 'fijos');
+      for (const x of debtDue(key)) add(x.d.account || 'monzo', x.gbp, x.d.name);
+      add('revolut', varFor(key), 'gasto diario');
+      $$('[data-f]', sh).forEach(i => { const f = fund(i.dataset.f); if (f) add(f.account, parseNum(i.value), f.name); });
+      $('#xfer', sh).innerHTML = Object.entries(by).map(([acc, o]) => `<div class="row between small"><span><b>${esc(accName(acc))}</b> <span class="xs mute">${esc(o.w.join(', '))}</span></span><b class="num">${money(o.v, 'GBP', true)}</b></div>`).join('') + '<p class="xs mute">La nómina llega a Monzo: desde ahí mueve el resto a cada cuenta.</p>'; };
     $('#inc', sh).oninput = () => { for (const k in vals) delete vals[k]; draw(); };
     draw();
     $('#ok', sh).onclick = () => {
@@ -1074,6 +1080,8 @@ function mergeObj(o) {
   if (!o || typeof o !== 'object') throw 0;
   S.debts ||= []; S.monthPlan ||= {};
   for (const d of o.debts || []) { const i = S.debts.findIndex(x => x.id === d.id); if (i >= 0) S.debts[i] = {...S.debts[i], ...d, paid:S.debts[i].paid, schedule:d.schedule.map(x => ({...x, paid:S.debts[i].schedule?.find(y => y.key === x.key)?.paid || false}))}; else S.debts.push({paid:0, ...d}); }
+  for (const ac of o.accounts || []) { const i = S.accounts.findIndex(x => x.id === ac.id); if (i >= 0) S.accounts[i] = {...S.accounts[i], ...ac}; else S.accounts.push(ac); }
+  for (const [fid, acc] of Object.entries(o.fundAccounts || {})) { const f = fund(fid); if (f && S.accounts.some(x => x.id === acc)) f.account = acc; }
   for (const [k, v] of Object.entries(o.monthPlan || {})) S.monthPlan[k] = {funds:{...(S.monthPlan[k]?.funds || {}), ...(v.funds || {})}, budgets:{...(S.monthPlan[k]?.budgets || {}), ...(v.budgets || {})}};
   save(); toast('Plan actualizado');
 }
