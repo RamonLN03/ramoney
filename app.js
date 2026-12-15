@@ -102,6 +102,8 @@ function blank() {
     trips: [],
     travel: {from:'LON', to:'MAD', every:6, cost:120, nights:3},
     paper: null,
+    debts: [],
+    monthPlan: {},
   };
 }
 let S;
@@ -216,7 +218,15 @@ const fixedTotal = () => sum(activeFixed().map(f => toGBP(+f.amount, f.cur)));
 const varTotal = () => sum(S.budgets.map(b => +b.est));
 const gbpFunds = () => S.funds.filter(f => f.cur === 'GBP');
 const allocTotal = (alloc) => alloc ? sum(Object.values(alloc)) : sum(S.funds.map(f => toGBP(+f.alloc || 0, f.cur)));
-const unassigned = key => incomeFor(key) - fixedTotal() - varTotal() - allocTotal();
+const MP = key => S.monthPlan?.[key] || {};
+const debtDue = key => (S.debts || []).flatMap(d => (d.schedule || []).filter(x => x.key === key).map(x => ({d, x, gbp:toGBP(+x.amount || 0, d.cur)})));
+const debtGBP = key => sum(debtDue(key).map(r => r.gbp));
+const fixedFor = key => fixedTotal() + debtGBP(key);
+const estFor = (b, key) => +(MP(key).budgets?.[b.id] ?? b.est) || 0;
+const varFor = key => sum(S.budgets.map(b => estFor(b, key)));
+const allocFor = (key, base) => { const a = base ? {...base} : Object.fromEntries(S.funds.map(f => [f.id, toGBP(+f.alloc || 0, f.cur)])); for (const [id, v] of Object.entries(MP(key).funds || {})) if (fund(id)) a[id] = toGBP(+v || 0, fund(id).cur); return a; };
+const debtLeft = d => Math.max(0, (+d.total || 0) - (+d.paid || 0));
+const unassigned = key => incomeFor(key) - fixedFor(key) - varFor(key) - allocTotal(allocFor(key));
 const fund = id => S.funds.find(f => f.id === id);
 const budget = id => S.budgets.find(b => b.id === id);
 const fundGBP = f => toGBP(+f.balance, f.cur);
@@ -227,7 +237,7 @@ function cycleDaysLeft(key) { const [, b] = cycleRange(key); return Math.max(0, 
 function projection(key = curKey()) {
   const frac = cycleFrac(key);
   const rows = S.budgets.map(b => {
-    const cc = S.cycles[key], spent = spentIn(key, b.id), est = +((cc?.closed && cc.prevEst?.[b.id] != null) ? cc.prevEst[b.id] : b.est) || 0;
+    const cc = S.cycles[key], spent = spentIn(key, b.id), est = +((cc?.closed && cc.prevEst?.[b.id] != null) ? cc.prevEst[b.id] : estFor(b, key)) || 0;
     const pace = frac > .2 && est > 0 ? spent / (est * frac) : 1;
     const proj = spent + Math.max(0, est * (1 - frac)) * clamp(pace, .6, 1.6);
     return {b, spent, est, pace, proj: Math.max(spent, proj)};
@@ -249,8 +259,8 @@ function forecast(H) {
     for (const f of S.funds) if (f.kind === 'invest') bal[f.id] *= g;
     if (!(i === 0 && S.cycles[key]?.dist)) {
       if (S.settings.autoB && ef > 0 && bal.ahorro + (bal.eur || 0) >= ef && !usingB && allocTotal(S.planB) > 0) { usingB = true; out.switchedB = key; }
-      const alloc = usingB ? S.planB : Object.fromEntries(S.funds.map(f => [f.id, toGBP(+f.alloc || 0, f.cur)]));
-      const rest = incomeFor(key) - fixedTotal() - varTotal() - allocTotal(alloc);
+      const alloc = allocFor(key, usingB ? S.planB : null);
+      const rest = incomeFor(key) - fixedFor(key) - varFor(key) - allocTotal(alloc);
       for (const [id, a] of Object.entries(alloc)) if (bal[id] !== undefined) bal[id] += +a || 0;
       const to = bal[S.settings.extraTo] !== undefined ? S.settings.extraTo : 'ahorro';
       if (bal[to] !== undefined) bal[to] += rest;
@@ -521,16 +531,18 @@ function txRow(t) {
 
 let horizon = 12;
 V.fondos = () => {
-  const key = planKey(), inc = incomeFor(key), fx = fixedTotal(), vt = varTotal(), un = unassigned(key);
+  const key = planKey(), inc = incomeFor(key), fx = fixedFor(key), vt = varFor(key), un = unassigned(key), al = allocFor(key);
   const total = sum(S.funds.map(fundGBP));
   const fc = forecast(horizon);
-  const parts = [{n:'Gastos fijos', v:fx, c:'#8A8FA8'}, {n:'Gasto variable', v:vt, c:'#B7B9C9'}, ...S.funds.filter(f => f.alloc > 0).map(f => ({n:f.name, v:toGBP(f.alloc, f.cur), c:f.color})), ...(un > 0 ? [{n:'Sin asignar → ' + (fund(S.settings.extraTo)?.name || 'Ahorro'), v:un, c:'var(--line)'}] : [])];
+  const parts = [{n:'Gastos fijos', v:fx, c:'#8A8FA8'}, {n:'Gasto variable', v:vt, c:'#B7B9C9'}, ...S.funds.filter(f => al[f.id] > 0).map(f => ({n:f.name, v:al[f.id], c:f.color})), ...(un > 0 ? [{n:'Sin asignar → ' + (fund(S.settings.extraTo)?.name || 'Ahorro'), v:un, c:'var(--line)'}] : [])];
   const ef = +S.settings.efTarget || 0, efNow = fundGBP(fund('ahorro') || {balance:0, cur:'GBP'}) + (fund('eur') ? fundGBP(fund('eur')) : 0);
   const last = fc.total[fc.total.length - 1] || 0;
   return `<section class="view">
   <div><h1 class="page-title">Fondos</h1><p class="page-sub">Cada libra con un trabajo. Total ahorrado: <b class="num" style="color:var(--ink)">${money(total)}</b></p></div>
-  <div class="card list" style="padding-block:4px">${S.funds.map(f => `<button class="item" data-act="editFund" data-arg="${f.id}">${swatch(f)}<div class="grow"><div class="t">${esc(f.name)}</div><div class="s">${f.alloc ? `+${money(f.alloc, f.cur)} al mes` : 'Sin aportación fija'} · ${esc(accName(f.account))}</div>${f.target > 0 ? `<div class="mini-bar" style="margin-top:6px"><i style="width:${clamp(f.balance / f.target * 100, 0, 100)}%;background:${f.color}"></i></div>` : ''}</div><div style="text-align:right"><div class="v num">${money(f.balance, f.cur)}</div>${f.target > 0 ? `<div class="xs mute num">de ${money(f.target, f.cur)}</div>` : ''}</div></button>`).join('')}</div>
+  <div class="card list" style="padding-block:4px">${S.funds.map(f => `<button class="item" data-act="editFund" data-arg="${f.id}">${swatch(f)}<div class="grow"><div class="t">${esc(f.name)}</div><div class="s">${MP(key).funds?.[f.id] != null ? `<b style="color:var(--warn)">${money(+MP(key).funds[f.id], f.cur)} este mes</b> (normal ${money(f.alloc, f.cur)})` : f.alloc ? `+${money(f.alloc, f.cur)} al mes` : 'Sin aportación fija'} · ${esc(accName(f.account))}</div>${f.target > 0 ? `<div class="mini-bar" style="margin-top:6px"><i style="width:${clamp(f.balance / f.target * 100, 0, 100)}%;background:${f.color}"></i></div>` : ''}</div><div style="text-align:right"><div class="v num">${money(f.balance, f.cur)}</div>${f.target > 0 ? `<div class="xs mute num">de ${money(f.target, f.cur)}</div>` : ''}</div></button>`).join('')}</div>
   <div class="btns"><button class="btn ghost" data-act="transfer">${icon('swap')} Mover dinero</button><button class="btn ghost" data-act="editFund" data-arg="">Nuevo fondo</button></div>
+  ${debtsCard()}
+  ${monthPlanCard()}
   ${ef > 0 ? `<div class="card"><div class="row between"><div><div class="b">Colchón de emergencia</div><div class="xs mute">Ahorro + euros en ING</div></div><span class="status ${efNow >= ef ? 'good' : 'warn'}">${pct(clamp(efNow / ef, 0, 1) * 100)}</span></div>
     <div class="track" style="margin:12px 0 8px"><i style="width:${clamp(efNow / ef * 100, 0, 100)}%;background:var(--good)"></i></div>
     <div class="small mute">${money(efNow)} de ${money(ef)}. ${fc.efMonth ? `Al ritmo actual lo completas en <b style="color:var(--ink)">${keyLabel(fc.efMonth)}</b>.` : `Amplía el horizonte para ver cuándo lo completas.`}${S.settings.autoB && fc.switchedB ? ` Después, la previsión pasa sola al plan B.` : ''}</div></div>` : ''}
@@ -648,7 +660,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 1.9 · hecho para ti</p>
+  <p class="xs mute" style="text-align:center">RaMoney 2.0 · hecho para ti</p>
 </section>`;
 };
 
@@ -865,7 +877,7 @@ function startCycleSheet() {
   openSheet(`<h2>Cobro de ${keyLabel(key)}</h2>
     <p class="small mute">Estimado: ${money(est.net, 'GBP', true)} netos (bruto ${money(est.gross)}, impuesto ${money(est.tax)}, NI ${money(est.ni)}, pensión ${money(est.pension)}). Pon lo que ha llegado de verdad a tu cuenta.</p>
     <label class="f">Neto recibido (£)<input class="inp num" id="inc" inputmode="decimal" value="${esc(inc0)}"></label>
-    <div class="card flat" style="display:grid;gap:4px"><div class="row between small"><span class="mute b">Gastos fijos</span><b class="num">${money(fixedTotal(), 'GBP', true)}</b></div><div class="row between small"><span class="mute b">Gasto variable (Revolut)</span><b class="num">${money(varTotal())}</b></div></div>
+    <div class="card flat" style="display:grid;gap:4px"><div class="row between small"><span class="mute b">Gastos fijos</span><b class="num">${money(fixedTotal(), 'GBP', true)}</b></div>${debtDue(key).map(r => `<div class="row between small"><span class="mute b">Pago a ${esc(r.d.name)} (${money(+r.x.amount, r.d.cur)})</span><b class="num">${money(r.gbp, 'GBP', true)}</b></div>`).join('')}<div class="row between small"><span class="mute b">Gasto variable (Revolut)</span><b class="num">${money(varFor(key))}</b></div></div>
     <div><div class="small b mute" style="margin-bottom:6px">Reparto a tus fondos</div><div class="list" id="dist"></div></div>
     <div class="row between card flat" style="padding:12px 14px"><span class="b">Queda sin repartir</span><b class="num" id="rest"></b></div>
     <button class="btn" id="ok">${prev ? 'Actualizar reparto' : 'Confirmar y repartir'}</button>
@@ -873,16 +885,16 @@ function startCycleSheet() {
     const vals = {};
     const draw = () => {
       const inc = parseNum($('#inc', sh).value);
-      const base = sum(S.funds.map(f => toGBP(+f.alloc || 0, f.cur)));
-      const extra = inc - fixedTotal() - varTotal() - base;
+      const AL = allocFor(key), base = allocTotal(AL);
+      const extra = inc - fixedFor(key) - varFor(key) - base;
       $('#dist', sh).innerHTML = S.funds.filter(f => f.cur === 'GBP').map(f => {
-        const v = vals[f.id] ?? (prev ? prev[f.id] ?? 0 : (+f.alloc || 0) + (f.id === S.settings.extraTo ? round2(extra) : 0));
+        const v = vals[f.id] ?? (prev ? prev[f.id] ?? 0 : (AL[f.id] || 0) + (f.id === S.settings.extraTo ? round2(extra) : 0));
         return `<label class="item" style="padding:6px 0"><i class="dot" style="background:${f.color}"></i><span class="grow small b">${esc(f.name)}${f.id === S.settings.extraTo && extra > 0 && !prev ? ` <span class="xs pos">(+${money(extra)} extra)</span>` : ''}</span><input class="inp num" style="width:120px;min-height:42px;text-align:right" inputmode="decimal" data-f="${f.id}" value="${esc(round2(v))}"></label>`;
       }).join('');
       $$('[data-f]', sh).forEach(i => i.oninput = () => { vals[i.dataset.f] = parseNum(i.value); rest(); });
       rest();
     };
-    const rest = () => { const inc = parseNum($('#inc', sh).value); const d = sum($$('[data-f]', sh).map(i => parseNum(i.value))); const r = inc - fixedTotal() - varTotal() - d; $('#rest', sh).textContent = money(r, 'GBP', true); $('#rest', sh).className = 'num ' + (r < -1 ? 'neg' : ''); };
+    const rest = () => { const inc = parseNum($('#inc', sh).value); const d = sum($$('[data-f]', sh).map(i => parseNum(i.value))); const r = inc - fixedFor(key) - varFor(key) - d; $('#rest', sh).textContent = money(r, 'GBP', true); $('#rest', sh).className = 'num ' + (r < -1 ? 'neg' : ''); };
     $('#inc', sh).oninput = () => { for (const k in vals) delete vals[k]; draw(); };
     draw();
     $('#ok', sh).onclick = () => {
@@ -890,6 +902,7 @@ function startCycleSheet() {
       if (prev) for (const [id, v] of Object.entries(prev)) { const f = fund(id); if (f) f.balance = round2(f.balance - v); }
       for (const [id, v] of Object.entries(dist)) { const f = fund(id); if (f) f.balance = round2(f.balance + v); }
       c.income = parseNum($('#inc', sh).value); c.dist = dist;
+      for (const r of debtDue(key)) if (!r.x.paid) { r.x.paid = true; r.d.paid = round2((+r.d.paid || 0) + (+r.x.amount || 0)); }
       save(); closeSheet(); render(); toast('Nómina confirmada y repartida');
     };
   });
@@ -929,7 +942,7 @@ function closeSheetCycle(key) {
     return;
   }
   const est = payslip(key), alpha = +S.settings.alpha || .4;
-  const plannedDist = c.dist || Object.fromEntries(S.funds.filter(f => f.cur === 'GBP').map(f => [f.id, +f.alloc || 0]));
+  const plannedDist = c.dist || Object.fromEntries(Object.entries(allocFor(key)).filter(([id]) => fund(id)?.cur === 'GBP'));
   openSheet(`<h2>Cierre de ${keyLabel(key)}</h2>
     <p class="small mute">${rangeLabel(key)}. Confirma lo real; el plan del mes que viene se corrige con esto.</p>
     <div class="steps"><i class="on"></i><i class="on"></i><i class="on"></i></div>
@@ -1057,8 +1070,49 @@ window.addEventListener('hashchange', () => {
   window.scrollTo(0, 0); render();
 });
 
+function mergeObj(o) {
+  if (!o || typeof o !== 'object') throw 0;
+  S.debts ||= []; S.monthPlan ||= {};
+  for (const d of o.debts || []) { const i = S.debts.findIndex(x => x.id === d.id); if (i >= 0) S.debts[i] = {...S.debts[i], ...d, paid:S.debts[i].paid, schedule:d.schedule.map(x => ({...x, paid:S.debts[i].schedule?.find(y => y.key === x.key)?.paid || false}))}; else S.debts.push({paid:0, ...d}); }
+  for (const [k, v] of Object.entries(o.monthPlan || {})) S.monthPlan[k] = {funds:{...(S.monthPlan[k]?.funds || {}), ...(v.funds || {})}, budgets:{...(S.monthPlan[k]?.budgets || {}), ...(v.budgets || {})}};
+  save(); toast('Plan actualizado');
+}
+function debtsCard() {
+  const ds = S.debts || []; if (!ds.length) return `<button class="btn ghost" data-act="editDebt" data-arg="">Añadir una deuda</button>`;
+  return `<div class="card" style="display:grid;gap:12px"><div class="row between"><div class="b">Deudas</div><button class="btn ghost sm" data-act="editDebt" data-arg="">Añadir</button></div>
+  ${ds.map(d => { const left = debtLeft(d), nx = (d.schedule || []).find(x => !x.paid); return `<button class="item" style="width:100%;text-align:left;padding:0" data-act="editDebt" data-arg="${d.id}"><div class="grow"><div class="row between"><span class="b">${esc(d.name)}</span><span class="num b">${left > 0 ? 'Quedan ' + money(left, d.cur) : '¡Pagada!'}</span></div>
+    <div class="mini-bar" style="margin:8px 0 6px"><i style="width:${clamp((+d.paid || 0) / (+d.total || 1) * 100, 0, 100)}%;background:var(--good)"></i></div>
+    <div class="xs mute">${money(+d.paid || 0, d.cur)} pagados de ${money(+d.total || 0, d.cur)}${nx ? ` · Próximo: ${money(+nx.amount, d.cur)} en ${keyLabel(nx.key)} (≈ ${money(toGBP(+nx.amount, d.cur))})` : ''}</div></div></button>`; }).join('')}
+  <p class="xs mute">Cada pago se descuenta solo al repartir la nómina de ese mes, como un gasto fijo más.</p></div>`;
+}
+function monthPlanCard() {
+  const ks = Object.keys(S.monthPlan || {}).filter(k => k >= planKey()).sort(); if (!ks.length) return '';
+  const nm = id => fund(id)?.name || budget(id)?.name || id;
+  return `<div class="card" style="display:grid;gap:8px"><div class="b">Meses con plan especial</div>
+  ${ks.map(k => { const m = S.monthPlan[k], it = [...Object.entries(m.funds || {}).map(([id, v]) => `${esc(nm(id))} ${money(+v, fund(id)?.cur)} (normal ${money(+fund(id)?.alloc || 0, fund(id)?.cur)})`), ...Object.entries(m.budgets || {}).map(([id, v]) => `${esc(nm(id))} ${money(+v)} (normal ${money(+budget(id)?.est || 0)})`)]; return `<div class="row between small" style="align-items:flex-start;gap:10px"><span class="b" style="white-space:nowrap">${keyLabel(k)}</span><span class="mute" style="text-align:right">${it.join(' · ')}</span><button class="btn ghost sm" data-act="delMonthPlan" data-arg="${k}" aria-label="Quitar">✕</button></div>`; }).join('')}
+  <p class="xs mute">Lo que no se reparte (o falta) se ajusta en ${esc(fund(S.settings.extraTo)?.name || 'Ahorro')}. Ese mes vuelve solo a lo normal al siguiente.</p></div>`;
+}
+function debtSheet(id) {
+  const d0 = (S.debts || []).find(x => x.id === id), isNew = !d0;
+  const d = d0 ? JSON.parse(JSON.stringify(d0)) : {id:'d' + uid(), name:'', cur:'EUR', total:0, paid:0, schedule:[{key:planKey(), amount:0}]};
+  const rows = () => d.schedule.map((x, i) => `<div class="row" style="gap:8px"><select class="inp" data-sk="${i}">${Array.from({length:24}, (_, j) => addKey(planKey(), j - 2)).map(k => `<option value="${k}" ${k === x.key ? 'selected' : ''}>${keyLabel(k)}</option>`).join('')}</select><input class="inp num" style="width:110px" inputmode="decimal" data-sa="${i}" value="${esc(x.amount)}"><span class="xs ${x.paid ? 'pos' : 'mute'}" style="width:54px">${x.paid ? 'Pagado' : ''}</span></div>`).join('');
+  openSheet(`<h2>${isNew ? 'Nueva deuda' : esc(d.name)}</h2>
+    <div class="grid2"><label class="f">Con quién<input class="inp" id="dn" value="${esc(d.name)}" placeholder="Mamá"></label><label class="f">Moneda<select class="inp" id="dc"><option value="EUR" ${d.cur === 'EUR' ? 'selected' : ''}>€</option><option value="GBP" ${d.cur === 'GBP' ? 'selected' : ''}>£</option></select></label></div>
+    <div class="grid2"><label class="f">Total<input class="inp num" id="dt" inputmode="decimal" value="${esc(d.total)}"></label><label class="f">Ya pagado<input class="inp num" id="dp" inputmode="decimal" value="${esc(d.paid)}"></label></div>
+    <div class="small b mute">Pagos previstos (por ciclo de nómina)</div><div id="srows" style="display:grid;gap:8px">${rows()}</div>
+    <button class="btn ghost sm" id="addr">Añadir pago</button>
+    <button class="btn" id="sv">Guardar</button>
+    ${isNew ? '' : '<button class="btn ghost" id="pay">Marcar el próximo pago como hecho</button><button class="btn danger" id="dl">Eliminar deuda</button>'}`, sh => {
+    const read = () => { d.name = $('#dn', sh).value.trim(); d.cur = $('#dc', sh).value; d.total = parseNum($('#dt', sh).value); d.paid = parseNum($('#dp', sh).value); $$('[data-sk]', sh).forEach(e => d.schedule[+e.dataset.sk].key = e.value); $$('[data-sa]', sh).forEach(e => d.schedule[+e.dataset.sa].amount = parseNum(e.value)); };
+    $('#addr', sh).onclick = () => { read(); const last = d.schedule[d.schedule.length - 1]; d.schedule.push({key:last ? addKey(last.key, 1) : planKey(), amount:0}); $('#srows', sh).innerHTML = rows(); };
+    $('#sv', sh).onclick = () => { read(); if (!d.name) { toast('Ponle un nombre'); return; } d.schedule = d.schedule.filter(x => +x.amount > 0).sort((a, b) => a.key < b.key ? -1 : 1); S.debts ||= []; if (isNew) S.debts.push(d); else Object.assign(d0, d); save(); closeSheet(); render(); toast('Deuda guardada'); };
+    const pay = $('#pay', sh); if (pay) pay.onclick = () => { const nx = d0.schedule.find(x => !x.paid); if (!nx) { toast('No quedan pagos pendientes'); return; } nx.paid = true; d0.paid = round2((+d0.paid || 0) + (+nx.amount || 0)); save(); closeSheet(); render(); toast(`Apuntado: ${money(+nx.amount, d0.cur)} a ${d0.name}`); };
+    const dl = $('#dl', sh); if (dl) dl.onclick = () => confirmSheet('¿Eliminar esta deuda?', 'Se quitarán sus pagos previstos del plan.', 'Eliminar', () => { S.debts = S.debts.filter(x => x !== d0); save(); render(); }, true);
+  });
+}
 function checkPlanLink() {
   const h = location.hash;
+  if (h.startsWith('#add=')) { history.replaceState(null, '', location.pathname + '#fondos'); try { mergeObj(JSON.parse(b64urlDecode(h.slice(5)))); } catch (e) { toast('El enlace no es válido'); } render(); return true; }
   if (!h.startsWith('#plan=')) return false;
   history.replaceState(null, '', location.pathname + '#inicio');
   try { const obj = JSON.parse(b64urlDecode(h.slice(6))); render(); importObj(obj, true); }
@@ -1747,7 +1801,8 @@ function ratesSheet() {
 function netWorth() {
   const funds = sum(S.funds.map(fundGBP)), hold = sum(S.holdings.map(h => toGBP((+h.price || 0) * (+h.shares || 0), h.cur))), pen = PEN().includePen ? estPot() : 0;
   const eur = sum(S.funds.filter(f => f.cur === 'EUR').map(fundGBP));
-  return {total:funds + hold + pen, funds, hold, pen, eur, gbp:funds - eur + hold + pen};
+  const debt = sum((S.debts || []).map(d => toGBP(debtLeft(d), d.cur)));
+  return {total:funds + hold + pen - debt, funds, hold, pen, eur, debt, gbp:funds - eur + hold + pen - debt};
 }
 function snapNW() { const k = ymd(today()).slice(0, 7), v = round2(netWorth().total); S.nw ||= {}; if (S.nw[k] !== v) { S.nw[k] = v; save(); } }
 V.patrimonio = () => {
@@ -1885,6 +1940,8 @@ function extraInsights2(L) {
 }
 Object.assign(ACT, {
   checkSlip: () => { const key = slipKey || planKey(), s = {}; $$('[data-sl]').forEach(i => s[i.dataset.sl] = i.dataset.sl === 'code' ? i.value.trim().toUpperCase() : (i.value === '' ? null : parseNum(i.value))); if (s.gross == null) { toast('Escribe al menos el bruto'); return; } (S.payslips ||= {})[key] = s; if ((s.pension == null || +s.pension === 0) && (!S.settings.pensionStart || S.settings.pensionStart <= key)) S.settings.pensionStart = addKey(key, 1); save(); $('#slRes').innerHTML = slipResult(key, s); },
+  editDebt: id => debtSheet(id),
+  delMonthPlan: k => { delete S.monthPlan[k]; save(); render(); toast('Ese mes vuelve al plan normal'); },
   setM1: () => { S.settings.taxBasis = 'month1'; save(); render(); const rf = refundInfo(); toast(`Ajustado. Hacienda te devolverá unos ${money(rf?.amount || 0)}`); },
   setCum: () => { S.settings.taxBasis = 'cumulative'; save(); render(); toast('Ajustado a cálculo acumulado'); },
   slipUse: el => { const k = el.dataset.arg, c = cyc(k); c.income = +S.payslips[k].net; save(); render(); toast('Cobro actualizado'); },
