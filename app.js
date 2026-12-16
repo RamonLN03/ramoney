@@ -2108,12 +2108,13 @@ refreshSub();
 /* ========== Ramón, el asistente ========== */
 // Ramón: ilustración 3D con varias poses (saluda, pensativo, celebrando, preocupado) y cara para los avatares.
 const ASSIST = EN ? 'Luna' : 'Ramón';
+const LUNA_POSE = { hola: 'saluda', saluda: 'normal', celebrando: 'celebra', pensativo: 'juguetona', preocupado: 'normal' };
 const RAMON_SVG = (size = 120, anim = true, pose = 'saluda') => EN
-  ? `<img class="ramon luna ${anim ? 'bob' : ''}" src="luna/luna.svg" alt="Luna" style="height:${size}px;width:${size}px;border-radius:50%" decoding="async">`
-  : `<img class="ramon ${anim ? 'bob' : ''}" src="ramon/${pose}.webp" alt="Ramón" style="height:${Math.round(size * 170 / 120)}px;width:auto" decoding="async">`;
-const RAMON_HEAD = (s = 34) => `<span class="rhead" style="width:${s}px;height:${s}px"><img src="${EN ? 'luna/luna.svg' : 'ramon/cara.webp'}" alt="${ASSIST}" decoding="async"></span>`;
+  ? `<img class="ramon luna ${anim ? 'bob' : ''}" src="luna/${LUNA_POSE[pose] || 'normal'}.webp" alt="Luna" style="height:${Math.round(size * 170 / 120)}px;width:auto" decoding="async">`
+  : `<img class="ramon ${anim ? 'bob' : ''}" src="ramon/${pose === 'hola' ? 'saluda' : pose}.webp" alt="Ramón" style="height:${Math.round(size * 170 / 120)}px;width:auto" decoding="async">`;
+const RAMON_HEAD = (s = 34) => `<span class="rhead" style="width:${s}px;height:${s}px"><img src="${EN ? 'luna/cara.webp' : 'ramon/cara.webp'}" alt="${ASSIST}" decoding="async"></span>`;
 const ramonMood = () => {
-  const m = [...CHAT].reverse().find(x => x.who === 'r' && !x.card); if (!m) return 'saluda';
+  const m = [...CHAT].reverse().find(x => x.who === 'r' && !x.card); if (!m) return 'hola';
   const t = String(m.html).replace(/<[^>]+>/g, ' ');
   if (/por encima|\bojo\b|no he podido|no he encontrado|no s[eé] d[oó]nde|cuidado/i.test(t)) return 'preocupado';
   if (/^\s*¡(perfecto|apuntado|hecho|n[oó]mina repartida)|🎉|saldada/i.test(t)) return 'celebrando';
@@ -2269,7 +2270,7 @@ function itemsCard(items, mode) {
     <div class="grow"><div class="b">${esc(it.desc || 'Gasto')}</div><div class="xs mute">${fmtDay(parseYMD(it.date))}${it.dup ? ' · <span class="neg b">posible duplicado</span>' : ''}</div></div>
     <button class="rcat ${it.sure ? '' : 'ask'}" data-act="rCat" data-arg="${i}">${esc(targetName(it.t))}</button>
     <b class="num" style="min-width:64px;text-align:right">${money(it.amount, it.cur, true)}</b></div>`).join('')}
-    <div class="row" style="gap:8px;margin-top:10px"><button class="btn sm ghost" data-act="rCancel">Cancelar</button><button class="btn sm" data-act="rSave" style="flex:1">Guardar ${items.filter(x => x.on).length} ${mode === 'import' ? 'movimientos' : items.filter(x => x.on).length === 1 ? 'gasto' : 'gastos'} · ${money(sum(items.filter(x => x.on).map(x => toGBP(x.amount, x.cur))), 'GBP', true)}</button></div></div>`;
+    <div class="row" style="gap:8px;margin-top:10px"><button class="btn sm ghost" data-act="rCancel">Cancelar</button><button class="btn sm" data-act="rSave" style="flex:1">${L('Guardar', 'Save')} ${items.filter(x => x.on).length} ${mode === 'import' ? L('movimientos', 'transactions') : items.filter(x => x.on).length === 1 ? L('gasto', 'expense') : L('gastos', 'expenses')} · ${money(sum(items.filter(x => x.on).map(x => toGBP(x.amount, x.cur))), 'GBP', true)}</button></div></div>`;
 }
 function handle(text) {
   const t = text.trim(); if (!t) return;
@@ -2391,7 +2392,7 @@ function startVoice() {
 V.ramon = () => {
   if (!CHAT.length) greet();
   return `<section class="view rview">
-  <div class="rhero">${RAMON_SVG(116, true, ramonMood())}<div><h1 class="page-title" style="margin:0">Ramón</h1><p class="page-sub" style="margin:0">Tu asistente de gastos. Todo se procesa en tu móvil.</p></div></div>
+  <div class="rhero">${RAMON_SVG(116, true, ramonMood())}<div><h1 class="page-title" style="margin:0" data-noi18n>${ASSIST}</h1><p class="page-sub" style="margin:0">Tu asistente de gastos. Todo se procesa en tu móvil.</p></div></div>
   <div class="rchat" id="rChat">${CHAT.map(m => m.who === 'u' ? `<div class="bub me">${m.html}</div>` : `<div class="rmsg">${RAMON_HEAD(32)}<div class="bub ${m.card ? 'cardb' : ''}">${m.html}${m.chips ? `<div class="chips" style="margin-top:8px">${m.chips.map(([l, a]) => `<button class="chip" data-act="${a === 'pickCSV' ? 'rCSV' : 'rFocus'}">${esc(l)}</button>`).join('')}</div>` : ''}</div></div>`).join('')}</div>
   <div class="chips rquick"><button class="chip" data-act="rCSV">${icon('receipt')} Subir extracto</button><button class="chip" data-act="rAsk" data-arg="¿Cuánto me queda?">¿Cuánto me queda?</button><button class="chip" data-act="rAsk" data-arg="¿Qué transfiero?">¿Qué transfiero?</button><button class="chip" data-act="rAsk" data-arg="ayuda">Ayuda</button></div>
   <form class="rbar" id="rForm"><input class="inp" id="rIn" placeholder="Ej.: cena 45 el viernes" autocomplete="off" enterkeyhint="send"><button type="button" class="icon-btn" id="rMic" data-act="rMic" aria-label="Hablar">${icon('mic')}</button><button class="icon-btn send" aria-label="Enviar">${icon('send')}</button></form>
