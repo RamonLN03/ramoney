@@ -1,12 +1,9 @@
 name: Notificaciones RaMoney
 on:
   schedule:
-    - cron: '7 14 * * 0'   # domingo 15:00 Londres (horario de verano)
-    - cron: '7 15 * * 0'   # domingo 15:00 Londres (invierno)
-    - cron: '7 19 14 * *'  # día 14, 20:00: cierra el mes
-    - cron: '7 20 14 * *'
-    - cron: '7 8 15 * *'   # día 15, 09:00: día de cobro
-    - cron: '7 9 15 * *'
+    # Cada día a las 9:00, 15:00 y 20:00 de Londres (dos horas UTC por el cambio de horario).
+    # El script decide qué aviso toca a cada móvil según su día de cobro y el domingo.
+    - cron: '7 8,9,14,15,19,20 * * *'
   workflow_dispatch:
     inputs:
       kind:
