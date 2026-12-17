@@ -722,7 +722,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 2.6 · ${L('hecho para ti', 'made for you')}</p>
+  <p class="xs mute" style="text-align:center">RaMoney 2.7 · ${L('hecho para ti', 'made for you')}</p>
 </section>`;
 };
 
@@ -2124,7 +2124,7 @@ const ramonMood = () => {
   const m = [...CHAT].reverse().find(x => x.who === 'r' && !x.card); if (!m) return 'hola';
   const t = String(m.html).replace(/<[^>]+>/g, ' ');
   if (/por encima|\bojo\b|no he podido|no he encontrado|no s[eé] d[oó]nde|cuidado/i.test(t)) return 'preocupado';
-  if (/^\s*¡(perfecto|apuntado|hecho|n[oó]mina repartida)|🎉|saldada/i.test(t)) return 'celebrando';
+  if (/^\s*(¡(perfecto|apuntado|hecho|n[oó]mina repartida)|hecho\b|listo\b|añadido|creado|movido|actualizado|apuntad[ao]\b|borrado|done\b|added|created|moved|updated|saved|logged|deleted|perfect)|🎉|saldada/i.test(t)) return 'celebrando';
   if (/\?/.test(t) && !/^\s*¡buen/i.test(t)) return 'pensativo';
   return 'saluda';
 };
@@ -2142,6 +2142,8 @@ const BUILTIN = [
   [/\b(vuelo|vuelos|ryanair|easyjet|vueling|iberia|jet2|wizz|hotel|airbnb|booking|hostal)\b/, 'f:viajes'],
   [/\b(farmacia|boots|superdrug|ropa|zara|primark|h&m|uniqlo|amazon|argos|ikea|peluqueria|barberia|corte de pelo|medico|imprevisto)\b/, 'b:buffer'],
   [/\b(comida|almuerzo|desayuno|merienda|food)\b/, 'b:food'],
+  [/\b(jacket|coat|trainers|shoes|jeans|shirt|t shirt|dress|hoodie|zapatillas|zapatos|camiseta|chaqueta|abrigo|pantalones|vestido|sudadera|clothing|makeup|maquillaje|perfume|colonia|gafas|glasses|peluqueria|barber)\b/, 'b:buffer'],
+  [/\b(panaderia|bakery|fruteria|carniceria|greggs|sainsburys|mercado|market)\b/, 'b:food'],
 ];
 const TARGET_WORDS = {groceries:'b:food', grocery:'b:food', supermarket:'b:food', leisure:'b:leisure', 'going out':'b:leisure', 'eating out':'b:leisure', fun:'b:leisure', transport:'b:transport', travel:'f:viajes', trips:'f:viajes', trip:'f:viajes', holidays:'f:viajes', gifts:'f:regalos', gift:'f:regalos', presents:'f:regalos', savings:'f:ahorro', unexpected:'b:buffer', other:'b:buffer', misc:'b:buffer', shopping:'b:buffer', fixed:'x:fixed', 'fixed cost':'x:fixed', ignore:'x:ignore', transfer:'x:ignore', comida:'b:food', super:'b:food', supermercado:'b:food', food:'b:food', ocio:'b:leisure', fiesta:'b:leisure', salir:'b:leisure', restaurante:'b:leisure', transporte:'b:transport', imprevistos:'b:buffer', imprevisto:'b:buffer', otros:'b:buffer', varios:'b:buffer', compras:'b:buffer', viajes:'f:viajes', viaje:'f:viajes', regalos:'f:regalos', regalo:'f:regalos', ahorro:'f:ahorro', fijo:'x:fixed', fijos:'x:fixed', 'gasto fijo':'x:fixed', ignorar:'x:ignore', transferencia:'x:ignore'};
 function resolveTarget(word) {
@@ -2157,35 +2159,10 @@ function categorize(text, extraHint) {
   const n = norm(text); const R = S.rules || {};
   let best = null; for (const k of Object.keys(R)) if (k && n.includes(k) && (!best || k.length > best.length)) best = k;
   if (best) return {t:R[best], sure:true, why:'regla'};
-  for (const [re, t] of BUILTIN) if (re.test(n)) return {t, sure:true, why:'palabra'};
+  const n2 = n.split(' ').map(w => w.length > 4 ? w.replace(/(es|s)$/, '') : w).join(' ');
+  for (const [re, t] of BUILTIN) if (re.test(n) || re.test(n2)) return {t, sure:true, why:'palabra'};
   if (extraHint) return {t:extraHint, sure:false, why:'banco'};
   return {t:null, sure:false};
-}
-const DIAS = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
-const DAYS_EN = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-function parsePhrase(text) {
-  const items = [], parts = String(text).split(/\s*(?:,(?!\d)|;|\by\b|\be\b|\band\b|\+)\s*(?=[^;]*\d)/i).filter(p => /\d/.test(p));
-  for (const p of (parts.length ? parts : [text])) {
-    let s = ' ' + p.toLowerCase() + ' ', d = today(), cur = 'GBP';
-    const dm = s.match(/\b(?:el\s+)?(?:dia\s+|día\s+)(\d{1,2})\b|\bel\s+(\d{1,2})(?!\s*(?:€|e\b|euros?|£|libras?|pounds?|[.,]\d))\b/);
-    if (dm) { const n = +(dm[1] || dm[2]); const x = new Date(d.getFullYear(), d.getMonth(), n); if (x > d) x.setMonth(x.getMonth() - 1); d = x; s = s.replace(dm[0], ' '); }
-    if (/\b(anteayer|day before yesterday)\b/.test(s)) { d = addDays(today(), -2); s = s.replace(/\b(anteayer|(the )?day before yesterday)\b/, ' '); }
-    else if (/\b(ayer|yesterday)\b/.test(s)) { d = addDays(today(), -1); s = s.replace(/\b(ayer|yesterday)\b/, ' '); }
-    else if (/\b(hoy|today)\b/.test(s)) s = s.replace(/\b(hoy|today)\b/, ' ');
-    const de = norm(s).split(' ').map(w => DAYS_EN.indexOf(w)).find(i => i >= 0);
-    if (de != null && de >= 0) { const back = (today().getDay() - de + 7) % 7; d = addDays(today(), -back); s = s.replace(new RegExp('(on\\s+|last\\s+)?' + DAYS_EN[de], 'i'), ' '); }
-    const dn = norm(s).split(' ').map(w => DIAS.indexOf(w)).find(i => i >= 0);
-    if (dn != null && dn >= 0) { const back = (today().getDay() - dn + 7) % 7; d = addDays(today(), -back); s = s.replace(new RegExp('(el\\s+)?' + ['domingo', 'lunes', 'martes', 'mi[eé]rcoles', 'jueves', 'viernes', 's[aá]bado'][dn], 'i'), ' '); }
-    const am = s.match(/(£|€)?\s*(\d{1,5}(?:[.,]\d{1,2})?)\s*(€|£|euros?|eur\b|libras?|pounds?|quid)?/);
-    if (!am) continue;
-    const amount = parseFloat(am[2].replace(',', '.'));
-    if (/€|eur/.test(am[1] || am[3] || '')) cur = 'EUR';
-    s = s.replace(am[0], ' ');
-    const desc = s.replace(/\b(he|gastado|gaste|gasté|pague|pagué|me|mi|en|de|del|el|la|los|las|un|una|por|para|con|al|a|unos|unas|sobre|i|i've|ive|spent|paid|on|for|at|the|an|in|of|my|to|with|about|around)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-    const c = categorize(desc || p);
-    items.push({id:uid(), amount, cur, date:ymd(d), desc:desc ? desc[0].toUpperCase() + desc.slice(1) : '', t:c.t, sure:c.sure, on:true});
-  }
-  return items;
 }
 function findDup(it, pool = S.tx) {
   return pool.find(x => !x.adj && Math.abs(toGBP(x.amount, x.cur) - toGBP(it.amount, it.cur)) < .01 && Math.abs(dayDiff(parseYMD(x.date), parseYMD(it.date))) <= 2);
@@ -2243,6 +2220,418 @@ function planImport(st) {
   return res;
 }
 
+/* ---------- Asistente: entender casi cualquier frase (sin IA, todo en el móvil) ---------- */
+const nrm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’`´]/g, "'").replace(/[¿¡!?"“”()\[\]]/g, ' ').replace(/(\p{L})-(\p{L})/gu, '$1 $2').replace(/\s+/g, ' ').trim();
+const NW = {cero:0, un:1, uno:1, una:1, dos:2, tres:3, cuatro:4, cinco:5, seis:6, siete:7, ocho:8, nueve:9, diez:10, once:11, doce:12, trece:13, catorce:14, quince:15, dieciseis:16, diecisiete:17, dieciocho:18, diecinueve:19, veinte:20, veintiuno:21, veintiun:21, veintiuna:21, veintidos:22, veintitres:23, veinticuatro:24, veinticinco:25, veintiseis:26, veintisiete:27, veintiocho:28, veintinueve:29, treinta:30, cuarenta:40, cincuenta:50, sesenta:60, setenta:70, ochenta:80, noventa:90, cien:100, ciento:100, doscientos:200, doscientas:200, trescientos:300, trescientas:300, cuatrocientos:400, cuatrocientas:400, quinientos:500, quinientas:500, seiscientos:600, seiscientas:600, setecientos:700, setecientas:700, ochocientos:800, ochocientas:800, novecientos:900, novecientas:900,
+  zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17, eighteen:18, nineteen:19, twenty:20, thirty:30, forty:40, fifty:50, sixty:60, seventy:70, eighty:80, ninety:90};
+const CURW = /^(£|€|libras?|pounds?|quid|pavos|euros?|eur|gbp|pelas|bucks)$/;
+function numWords(s) {
+  s = s.replace(/\ba (hundred|thousand|grand)\b/g, 'one $1').replace(/\bmedia libra\b/g, '0.50 libras').replace(/\bhalf a pound\b/g, '0.50 pounds');
+  const t = s.split(' '), out = [];
+  for (let i = 0; i < t.length;) {
+    if (!(t[i] in NW) && !['hundred', 'thousand', 'mil', 'grand'].includes(t[i])) { out.push(t[i]); i++; continue; }
+    let j = i, total = 0, cur = 0; const used = [];
+    while (j < t.length) {
+      const w = t[j], nx = t[j + 1];
+      if (w in NW) { const v = NW[w], lo = cur % 100; if (used.length && v < 100 && (lo !== 0 && (v >= 10 || lo % 10 !== 0)) || used.length && v >= 100 && cur % 1000 !== 0 && cur % 100 === 0) break; cur += v; }
+      else if (w === 'hundred') cur = (cur || 1) * 100;
+      else if (w === 'mil' || w === 'thousand' || w === 'grand') { total += (cur || 1) * 1000; cur = 0; }
+      else if (w === 'y' && used.length && cur % 10 === 0 && cur >= 20 && cur < 100 && NW[nx] > 0 && NW[nx] < 10) { j++; continue; }
+      else if (w === 'and' && used.length && (cur >= 100 || total) && nx in NW) { j++; continue; }
+      else break;
+      used.push(w); j++;
+    }
+    if (!used.length) { out.push(t[i]); i++; continue; }
+    const lone = used.length === 1 && ['un', 'una', 'uno', 'one'].includes(used[0]);
+    if (lone && !CURW.test(t[j] || '') && !CURW.test(t[i - 1] || '')) { out.push(t[i]); i++; continue; }
+    let val = total + cur;
+    if (NW[t[j]] != null && NW[t[j]] < 100 && NW[t[j]] >= 10 && !(t[j + 1] in NW) && !CURW.test(t[j] || '') && (used.length > 1 || NW[used[0]] >= 1)) { val += NW[t[j]] / 100; j++; }
+    else if ((t[j] === 'con' || t[j] === 'point' || t[j] === 'coma') && (NW[t[j + 1]] != null || /^\d{1,2}$/.test(t[j + 1] || ''))) {
+      let k = j + 1, d = 0; while (k < t.length && (t[k] in NW || (t[k] === 'y' && NW[t[k + 1]] > 0 && NW[t[k + 1]] < 10))) { if (t[k] in NW) d += NW[t[k]]; k++; }
+      if (/^\d{1,2}$/.test(t[j + 1] || '') && k === j + 1) { d = +t[j + 1]; k = j + 2; }
+      if (d < 100) { val += d / 100; j = k; }
+    }
+    out.push(String(Math.round(val * 100) / 100)); i = j;
+  }
+  return out.join(' ');
+}
+function prep(text) {
+  let s = numWords(nrm(text));
+  s = s.replace(/(\d+) ?(libras?|pounds?|quid|euros?) (?:con )?(\d{1,2})\b(?! ?(?:libras?|pounds?|euros?|€|£|%))/g, (m, a, c, b) => `${a}.${b.padStart(2, '0')} ${c}`);
+  s = s.replace(/(\d+) ?(libras?|pounds?|euros?) (?:with |y |and )?(\d{1,2}) ?(?:peniques?|pence|p|centimos?|cents?)\b/g, (m, a, c, b) => `${a}.${b.padStart(2, '0')} ${c}`);
+  s = s.replace(/(\d+(?:[.,]\d+)?) ?k\b/g, (m, a) => String(parseFloat(a.replace(',', '.')) * 1000));
+  return s;
+}
+function extractAmounts(s) {
+  const re = /(£|€)?\s?(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)\s?(£|€|libras?\b|pounds?\b|quid\b|pavos\b|euros?\b|eur\b|gbp\b|bucks\b)?/g;
+  const out = []; let m;
+  while ((m = re.exec(s))) {
+    const before = s.slice(Math.max(0, m.index - 12), m.index), after = s.slice(m.index + m[0].length, m.index + m[0].length + 14);
+    if (/(dia|el|los|on the|the|every|cada|de cada)\s*$/.test(before) && !m[1] && !m[3] && /^\s*(st|nd|rd|th|de cada|of|del mes|de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)|\b|$)/.test(after) && /(dia|on the|the|every|cada)\s*$/.test(before)) continue;
+    if (/^\s*(%|st\b|nd\b|rd\b|th\b|semanas?|weeks?|meses|months?|dias|days|años|anos|years?|veces|times|x\b)/.test(after) && !m[1] && !m[3]) continue;
+    let r = m[2]; const lc = Math.max(r.lastIndexOf('.'), r.lastIndexOf(','));
+    if (/[.,]\d{3}$/.test(r) && !/[.,]\d{1,2}$/.test(r)) r = r.replace(/[.,]/g, '');
+    else if (lc >= 0) r = r.slice(0, lc).replace(/[.,]/g, '') + '.' + r.slice(lc + 1);
+    const v = parseFloat(r); if (!(v > 0)) continue;
+    if (/(s&p|s p|sp|ftse|nasdaq|dax|ibex|stoxx|msci|cac|nikkei|russell|world|iphone|ps|xbox|top|covid)\s*$/.test(before) && !m[1] && !m[3]) continue;
+    if (v >= 1900 && v <= 2100 && !m[1] && !m[3] && /^\d{4}$/.test(m[2])) continue;
+    const c = (m[1] || m[3] || '').trim();
+    out.push({v, cur:/€|eur/.test(c) ? 'EUR' : 'GBP', explicit:!!c, raw:m[0], idx:m.index, next:(after.trim().split(' ')[0] || '')});
+  }
+  return out;
+}
+function pickAmount(list) {
+  if (!list.length) return null;
+  const ex = list.filter(a => a.explicit); if (ex.length) return ex[ex.length - 1];
+  const real = list.filter(a => !(Number.isInteger(a.v) && a.v <= 12 && /^[a-z]{3,}$/.test(a.next) && !/^(en|de|del|el|la|ayer|hoy|y|and|on|at|for|in|of|al|a|the|today|yesterday|para|por)$/.test(a.next)));
+  const pool = real.length ? real : list; return pool[pool.length - 1];
+}
+const FSYN = {viajes:['viaje', 'viajes', 'vacaciones', 'travel', 'trip', 'trips', 'holiday', 'holidays', 'travel fund'], ahorro:['ahorro', 'ahorros', 'colchon', 'emergencia', 'emergencias', 'fondo de emergencia', 'savings', 'saving', 'emergency fund', 'rainy day', 'cash isa'], inversion:['inversion', 'inversiones', 'investing', 'investment', 'investments', 'stocks isa', 'acciones', 'shares', 'stocks', 'bolsa', 'broker'], regalos:['regalo', 'regalos', 'gift', 'gifts', 'presents'], margen:['margen', 'buffer'], eur:['cuenta en euros', 'fondo en euros', 'mis euros', 'euro account', 'euro savings']};
+const BSYN = {food:['comida', 'super', 'supermercado', 'la compra', 'food', 'groceries', 'grocery', 'alimentacion'], leisure:['ocio', 'salir', 'fiesta', 'leisure', 'going out', 'eating out', 'fun'], transport:['transporte', 'transport', 'transporte publico'], buffer:['imprevistos', 'imprevisto', 'otros', 'varios', 'unexpected', 'misc', 'other']};
+function targetIndex() {
+  const ix = [];
+  for (const f of S.funds) { ix.push([nrm(f.name), 'f:' + f.id]); (FSYN[f.id] || []).forEach(w => ix.push([w, 'f:' + f.id])); const a = S.accounts.find(x => x.id === f.account); if (f.id === 'eur' && a) ix.push([nrm(a.name), 'f:eur']); }
+  for (const b of S.budgets) { ix.push([nrm(b.name), 'b:' + b.id]); (BSYN[b.id] || []).forEach(w => ix.push([w, 'b:' + b.id])); }
+  return ix.filter(x => x[0] && x[0].length > 1).sort((a, b) => b[0].length - a[0].length);
+}
+const BOXW = '(?:(?:mi|mis|el|la|los|las|my|the|tu|your|nuestro)\\s+)?(?:(?:fondo|bote|deposito|hucha|pot|fund|cuenta|presupuesto|budget|categoria|apartado)\\s+(?:de\\s+|del\\s+|para\\s+|of\\s+|for\\s+|en\\s+)?(?:(?:mis|los|las|la|el)\\s+)?)?';
+const FROM_RE = new RegExp('(?:\\bdel?|\\bdesde|\\bfrom|\\bout of|\\boff|\\bquitalo de|\\bsacalo de|\\bwith|\\bcon|\\busing|\\bpaid from|\\bcargo a)\\s+' + BOXW + '$');
+const TO_RE = new RegExp('(?:\\ba|\\bal|\\ben|\\bto|\\binto|\\bpara|\\bhacia|\\bin|\\bonto)\\s+' + BOXW + '$');
+function findTargets(s) {
+  const out = [], taken = [];
+  for (const [p, t] of targetIndex()) {
+    const re = new RegExp('(^|[^a-z0-9])' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[^a-z0-9])', 'g'); let m;
+    while ((m = re.exec(s))) {
+      const i = m.index + m[1].length, e = i + p.length;
+      if (taken.some(([a, b]) => i < b && e > a)) continue;
+      taken.push([i, e]);
+      const pre = s.slice(Math.max(0, i - 48), i).trimEnd() + ' ';
+      const pz = pre.trimEnd() + ' ', mF = pz.match(FROM_RE) || pre.trimEnd().match(FROM_RE), mT = pz.match(TO_RE) || pre.trimEnd().match(TO_RE);
+      const role = mF && (!mT || mF.index <= mT.index) ? 'from' : mT ? 'to' : 'any';
+      const span = (pre.match(new RegExp('(?:\\bdel?|\\bdesde|\\bfrom|\\bout of|\\bwith|\\bcon|\\busing|\\ba|\\bal|\\ben|\\bto|\\binto|\\bpara|\\bin)\\s+' + BOXW + '$')) || [''])[0];
+      out.push({t, i, e, role, phrase:span + p});
+    }
+  }
+  return out.sort((a, b) => a.i - b.i);
+}
+const tName = t => { const [k, id] = (t || '').split(':'); return k === 'b' ? budget(id)?.name : k === 'f' ? fund(id)?.name : ''; };
+const fundAcc = f => accName(f?.account || MAINA());
+const stripWords = (s, extra) => s.replace(new RegExp('\\b(' + ['me', 'he', 'ha', 'han', 'hemos', 'mi', 'mis', 'en', 'de', 'del', 'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'por', 'para', 'con', 'al', 'a', 'y', 'que', 'lo', 'le', 'se', 'su', 'sobre', 'i', 'ive', "i've", 'i have', 'spent', 'paid', 'pay', 'on', 'for', 'at', 'the', 'an', 'in', 'of', 'my', 'to', 'with', 'about', 'around', 'and', 'some', 'it', 'gastado', 'gaste', 'gastao', 'pagado', 'pague', 'comprado', 'compre', 'costado', 'costo', 'cuesta', 'vale', 'valio', 'bought', 'got', 'cost', 'costs', 'just', 'today', 'hoy', 'ayer', 'yesterday', 'libras?', 'pounds?', 'quid', 'pavos', 'euros?', 'eur', 'gbp', 'bucks', 'unos', 'aprox', 'aproximadamente', 'roughly', 'like', ...(extra || [])].join('|') + ')\\b', 'g'), ' ').replace(/[£€.,:;'+]/g, ' ').replace(/\s+/g, ' ').trim();
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const restoreWords = (d, raw) => { const ws = String(raw).split(/[\s,;.!?¿¡()]+/).filter(Boolean); return d.split(' ').map(w => ws.find(o => nrm(o) === w) || w).join(' '); };
+
+/* Fechas en la frase */
+function takeDate(s) {
+  let d = today();
+  const MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'], MON = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  let m = s.match(/\b(?:el\s+)?(\d{1,2})\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/) || s.match(/\b(?:on\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(january|february|march|april|may|june|july|august|september|october|november|december)\b/);
+  if (m) { const mo = Math.max(MES.indexOf(m[2]), MON.indexOf(m[2])); const x = new Date(d.getFullYear(), mo, +m[1]); if (x > d) x.setFullYear(x.getFullYear() - 1); return {d:x, s:s.replace(m[0], ' ')}; }
+  m = s.match(/\b(?:el\s+)?(?:dia\s+)(\d{1,2})\b|\bel\s+(\d{1,2})(?!\s*(?:€|£|e\b|euros?|libras?|pounds?|[.,]\d))\b|\bon the (\d{1,2})(?:st|nd|rd|th)?\b|\b(\d{1,2})(?:st|nd|rd|th)\b/);
+  if (m) { const n = +(m[1] || m[2] || m[3] || m[4]); if (n >= 1 && n <= 31) { const x = new Date(d.getFullYear(), d.getMonth(), n); if (x > d) x.setMonth(x.getMonth() - 1); return {d:x, s:s.replace(m[0], ' ')}; } }
+  if (/\b(anteayer|antes de ayer|day before yesterday)\b/.test(s)) return {d:addDays(d, -2), s:s.replace(/\b(anteayer|antes de ayer|(the )?day before yesterday)\b/, ' ')};
+  if (/\b(ayer|yesterday|anoche|last night)\b/.test(s)) return {d:addDays(d, -1), s:s.replace(/\b(ayer|yesterday|anoche|last night)\b/, ' ')};
+  m = s.match(/\bhace (\d+|un|una) (dias?|semanas?)\b|\b(\d+|a|one) (days?|weeks?) ago\b/);
+  if (m) { const n = parseInt(m[1] || m[3]) || 1, u = m[2] || m[4]; return {d:addDays(d, -n * (/sem|week/.test(u) ? 7 : 1)), s:s.replace(m[0], ' ')}; }
+  s = s.replace(/\b(hoy|today|esta manana|esta tarde|this morning|this afternoon|tonight|esta noche)\b/, ' ');
+  const DN = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'], DE = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  for (let i = 0; i < 7; i++) { const r = new RegExp('\\b(?:el\\s+|on\\s+|last\\s+|este\\s+|el pasado\\s+)?(' + DN[i] + '|' + DE[i] + ')( pasado)?\\b'); if (r.test(s)) { const back = (d.getDay() - i + 7) % 7; return {d:addDays(d, -back), s:s.replace(r, ' ')}; } }
+  return {d, s};
+}
+
+/* Gastos */
+function parsePhrase(text) {
+  const items = [], pre = prep(text);
+  const parts = pre.split(/\s*(?:,(?!\d)|;|\by\b|\be\b|\band\b|\+|\bplus\b|\bademas\b|\btambien\b)\s*(?=[^;]*\d)/).filter(p => /\d/.test(p));
+  for (const p of (parts.length ? parts : [pre])) {
+    const dt = takeDate(' ' + p + ' '); let s = dt.s;
+    const a = pickAmount(extractAmounts(s)); if (!a) continue;
+    s = s.slice(0, a.idx) + ' ' + s.slice(a.idx + a.raw.length);
+    const tg = findTargets(s);
+    const pick = tg.find(x => x.role === 'from' && x.t[0] === 'f') || tg.find(x => x.t[0] === 'b' && x.role !== 'from') || tg.find(x => x.t[0] === 'f' && x.role === 'any' && /\b(fondo|bote|deposito|hucha|pot|fund)\b/.test(s));
+    let rest = s; if (pick) rest = rest.replace(pick.phrase, ' ');
+    let desc = stripWords(rest, ['fondo', 'bote', 'deposito', 'hucha', 'pot', 'fund', 'gasto', 'gastos', 'expense', 'sacado', 'quitado', 'retirado', 'cargado', 'tienes', 'quitar', 'quita', 'quitalo', 'saca', 'sacalo', 'descuenta', 'apunta', 'apuntame', 'anota', 'pon', 'ponme', 'log', 'add', 'put', 'from', 'out', 'off', 'using', 'desde', 'tengo', 'que', 'nuevo', 'nueva']).replace(/\b\d+\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (desc.length > 40) desc = desc.split(' ').slice(0, 5).join(' ');
+    const c = pick ? {t:pick.t, sure:true} : categorize(desc || p);
+    desc = restoreWords(desc, text);
+    items.push({id:uid(), amount:a.v, cur:a.cur, date:ymd(dt.d), desc:cap(desc) || (pick ? tName(pick.t) : ''), t:c.t, sure:c.sure, on:true});
+  }
+  return items;
+}
+
+/* Acciones con confirmación y deshacer */
+let ACTP = null, ASK = null, SNAP = null, SNAPT = 0, BATCHT = 0;
+function propose(html, run, opts = {}) {
+  ACTP = {run, reFrom:opts.reFrom};
+  say(`<div class="rcard"><div style="padding:2px 4px 8px">${html}</div><div class="row" style="gap:8px"><button class="btn sm ghost" data-act="rNo">${L('Cancelar', 'Cancel')}</button><button class="btn sm" data-act="rYes" style="flex:1">${opts.ok || L('Sí, hazlo', 'Yes, do it')}</button></div></div>`, {acard:true});
+}
+function runAct() {
+  if (!ACTP) return false;
+  const a = ACTP; ACTP = null;
+  SNAP = JSON.stringify(S); SNAPT = Date.now();
+  const msg = a.run(); save();
+  const last = [...CHAT].reverse().find(m => m.acard); if (last) { last.acard = false; last.html = `<div class="rcard done">${icon('check')} ${L('Hecho', 'Done')}</div>`; }
+  if (msg) say(msg + ` <span class="xs mute">${L('Si me he equivocado, di "deshacer".', 'If I got it wrong, say "undo".')}</span>`);
+  return true;
+}
+function cancelAct() { const last = [...CHAT].reverse().find(m => m.acard); if (last) { last.acard = false; last.html = `<span class="mute">${L('Cancelado.', 'Cancelled.')}</span>`; } ACTP = null; }
+function ask(q, need, cont) { ASK = {need, cont}; say(q); }
+
+/* Movimientos sobre fondos */
+const fundTx = (f, amount, cur, desc, date) => { const x = {id:uid(), date:date || ymd(today()), ts:Date.now(), amount, cur, cat:null, fund:f.id, desc, via:'ramon'}; applyFundEffect(x); S.tx.push(x); return x; };
+const addToFund = (f, v, cur) => { f.balance = round2(+f.balance + (f.cur === cur ? v : fromGBP(toGBP(v, cur), f.cur))); };
+const moveFunds = (a, b, v) => { a.balance = round2(+a.balance - v); b.balance = round2(+b.balance + fromGBP(toGBP(v, a.cur), b.cur)); };
+const fixedKind = n => /alquiler|rent|hipoteca|mortgage|council|luz|gas|agua|electric|energy|water|facturas|bills|comunidad|seguro de hogar|home/.test(n) ? 'home' : /movil|phone|internet|fibra|broadband|wifi|vodafone|o2|ee\b|three|giffgaff|lebara|virgin|sky/.test(n) ? 'phone' : /tfl|oyster|abono|bus|tren|train|railcard|coche|car|seguro del coche|parking/.test(n) ? 'transport' : /netflix|spotify|disney|prime|hbo|max|youtube|apple|icloud|google|chatgpt|claude|suscrip|subscri|patreon|audible|kindle|xbox|playstation|ps plus|gym|gimnasio|puregym/.test(n) ? 'sub' : 'other';
+const findFixed = s => { let best = null; for (const f of S.fixed) { const k = nrm(f.name); if (k && (new RegExp('\\b' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(s) || k.split(' ').some(w => w.length > 3 && new RegExp('\\b' + w + '\\b').test(s))) && (!best || k.length > nrm(best.name).length)) best = f; } return best; };
+const periodOf = s => /\b(a la semana|semanal|cada semana|por semana|weekly|a week|per week|every week)\b/.test(s) ? 'w' : /\b(al ano|anual|cada ano|por ano|yearly|a year|per year|annual|annually|every year)\b/.test(s) ? 'y' : 'm';
+const perMonth = (v, p) => p === 'w' ? round2(v * 52 / 12) : p === 'y' ? round2(v / 12) : v;
+const dayIn = s => { const m = s.match(/\b(?:el\s+)?dia\s+(\d{1,2})\b|\blos\s+(\d{1,2})\b|\bon the (\d{1,2})(?:st|nd|rd|th)?\b|\b(\d{1,2})(?:st|nd|rd|th)\b|\bcada (\d{1,2}) del mes\b/); const n = m ? +(m[1] || m[2] || m[3] || m[4] || m[5]) : 0; return n >= 1 && n <= 31 ? n : 0; };
+const cleanName = (s, extra) => cap(stripWords(s.replace(/\b(?:el\s+)?dia\s+\d{1,2}\b|\bon the \d{1,2}(st|nd|rd|th)?\b|\b\d{1,2}(st|nd|rd|th)\b|\bcada \d{1,2} del mes\b/g, ' ').replace(/\b\d+(?:[.,]\d+)?\b/g, ' '), ['gasto', 'gastos', 'fijo', 'fijos', 'nuevo', 'nueva', 'tengo', 'have', 'new', 'fixed', 'cost', 'expense', 'bill', 'recurring', 'mensual', 'mes', 'month', 'monthly', 'a', 'per', 'cada', 'every', 'semana', 'week', 'weekly', 'ano', 'year', 'yearly', 'anual', 'al', 'crea', 'crear', 'anade', 'add', 'create', 'apunta', 'pon', 'ponme', 'suscripcion', 'suscrito', 'subscription', 'subscribed', 'domiciliacion', 'direct', 'debit', 'standing', 'order', 'cuota', 'recibo', 'pago', 'pagare', 'pagar', 'voy', 'empiezo', 'empezado', 'started', 'starting', 'que', 'es', 'is', 'called', 'llamado', 'llama', 'dia', 'day', 'which', 'cobran', 'charge', 'charges', 'todos', 'los', 'meses', 'months', 'fondo', 'bote', 'hucha', 'fund', 'pot', 'objetivo', 'target', 'goal', 'meta', 'quiero', 'want', 'ahorrar', 'save', 'saving', 'abre', 'open', ...(extra || [])]).replace(/\s+/g, ' ').trim());
+
+function smart(raw) {
+  const s = prep(raw), n = nrm(raw);
+  const AM = extractAmounts(s), A = pickAmount(AM);
+  const yes = /^(si|vale|ok|okay|okey|dale|venga|confirmo|confirmar|confirma|correcto|claro|perfecto|hazlo|adelante|guardalo|guarda|guardar|apuntalo|yes|yep|yeah|yup|sure|confirm|do it|go ahead|sounds good|correct|right|save it|save)\b/.test(n) && n.split(' ').length <= 4;
+  const no = /^(no|nop|cancela|cancelar|cancelalo|nada|olvidalo|olvida|dejalo|da igual|borra lo que|cancel|nope|stop|forget it|never mind|nevermind|forget)\b/.test(n) && n.split(' ').length <= 6;
+  if (ACTP && yes) { runAct(); return true; }
+  if (ACTP?.reFrom && !A) { const fr = findTargets(n).find(x => x.t[0] === 'f' && x.role === 'from'); if (fr) { const r = ACTP.reFrom; cancelAct(); r(fund(fr.t.slice(2))); return true; } }
+  if (ACTP && no) { cancelAct(); say(L('Vale, no hago nada.', 'OK, I won\'t do anything.')); return true; }
+  if (pending && yes && !ACTP) { const miss = pending.items.find(x => x.on && !x.t); if (miss) { say(L(`Primero dime dónde va <b>${esc(miss.desc || 'el gasto')}</b>: "comida", "ocio", "imprevistos", "del fondo de regalos"…`, `First tell me where <b>${esc(miss.desc || 'it')}</b> goes: "food", "leisure", "unexpected", "from my gifts fund"…`)); return true; } savePending(); return true; }
+  if (ASK) {
+    const q = ASK; ASK = null;
+    if (no) { say(L('Vale, lo dejamos.', 'OK, let\'s leave it.')); return true; }
+    const restW = stripWords(s.replace(/\d+(?:[.,]\d+)?/g, ' '), ['al', 'mes', 'month', 'a', 'unos', 'about', 'fueron', 'fue', 'was', 'it', 'eran', 'son', 'es', 'cuesta', 'costo', 'week', 'semana', 'year', 'ano']).split(' ').filter(Boolean);
+    if (q.need === 'amount' && A && restW.length <= 2) { q.cont(A); return true; }
+    if (q.need === 'fund') { const t = findTargets(n).find(x => x.t[0] === 'f'); if (t) { q.cont(fund(t.t.slice(2))); return true; } }
+    if (q.need === 'target') { const t = findTargets(n)[0]; if (t) { q.cont(t.t); return true; } }
+    if (q.need === 'text' && !A && n.split(' ').length <= 6) { q.cont(cap(raw.trim())); return true; }
+    if (q.need === 'amountopt') { q.cont(A || null); return true; }
+  }
+  if (no && pending && !ACTP) { const last = [...CHAT].reverse().find(m => m.card); if (last) { last.card = false; last.html = `<span class="mute">${L('Cancelado.', 'Cancelled.')}</span>`; } pending = null; say(L('Vale, no lo guardo.', 'OK, I won\'t save it.')); return true; }
+  if (no && !pending) { say(L('Vale.', 'OK.')); return true; }
+  if (ACTP) cancelAct();
+  const T = findTargets(n), F = T.filter(x => x.t[0] === 'f'), B = T.filter(x => x.t[0] === 'b');
+  const from = F.find(x => x.role === 'from'), to = F.find(x => x.role === 'to') || F.find(x => x !== from && x.role === 'any');
+  const q = /^(cuanto|cuanta|cuantos|que|donde|cuando|como|how|what|where|when|which|do i|did i|have i|is|are)\b/.test(n) || /\?/.test(raw);
+
+  // Preguntas
+  if ((q || /^(mis|my|list|lista|ver|show|ensename|show me)\b/.test(n) || /^(gastos fijos|fixed costs|suscripciones|subscriptions)$/.test(n)) && !A) {
+    if (/(cuando cobro|cuanto falta para (cobrar|la nomina)|proxim[ao] (nomina|cobro)|when (do i get paid|is payday|s payday|is my next pay)|next payday|how long until payday|days until payday)/.test(n)) {
+      const [, e] = cycleRange(curKey()), dd = dayDiff(today(), addDays(e, 1));
+      say(L(`Cobras el <b>${fmtDay(addDays(e, 1))}</b>, dentro de ${dd} ${dd === 1 ? 'día' : 'días'}. Esperas unos <b>${money(payslip(addKey(curKey(), 1)).net)}</b> netos.`, `You get paid on <b>${fmtDay(addDays(e, 1))}</b>, in ${dd} ${dd === 1 ? 'day' : 'days'}. You should get about <b>${money(payslip(addKey(curKey(), 1)).net)}</b> net.`)); return true;
+    }
+    if (/(gastos fijos|mis fijos|suscripciones|fixed costs|fixed expenses|my bills|subscriptions|direct debits)/.test(n) && !/(nuevo|nueva|crea|anade|new|add|create|quita|borra|cancel|remove|delete)/.test(n)) {
+      const fx = S.fixed.filter(f => f.active !== false);
+      say(fx.length ? L('Tus gastos fijos:', 'Your fixed costs:') + '<br>' + fx.map(f => `${esc(f.name)}: <b>${money(+f.amount, f.cur, true)}</b> <span class="xs mute">${L('día', 'day')} ${f.day}</span>`).join('<br>') + `<br>${L('Total al mes', 'Total per month')}: <b>${money(fixedTotal())}</b>` : L('No tienes gastos fijos. Dime por ejemplo "nuevo gasto fijo Netflix 10,99 el día 5".', 'You have no fixed costs. Tell me something like "new fixed cost Netflix 10.99 on the 5th".')); return true;
+    }
+    if (/(he gastado|llevo gastado|gaste|me he gastado|spent|spend|did i spend|have i spent)/.test(n)) {
+      const per = /(hoy|today)/.test(n) ? 'd' : /(ayer|yesterday)/.test(n) ? 'y' : /(semana|week)/.test(n) ? 'w' : 'm';
+      const t0 = today(), inP = x => { const d = parseYMD(x.date); return per === 'd' ? ymd(d) === ymd(t0) : per === 'y' ? ymd(d) === ymd(addDays(t0, -1)) : per === 'w' ? dayDiff(d, t0) >= 0 && dayDiff(d, t0) < 7 : inCycle(x, curKey()); };
+      const tg = T[0], list = S.tx.filter(x => !x.adj && inP(x) && (!tg || (tg.t[0] === 'b' ? x.cat === tg.t.slice(2) : x.fund === tg.t.slice(2))) && (tg || x.cat));
+      const tot = sum(list.map(x => toGBP(+x.amount, x.cur)));
+      const pl = {d:L('hoy', 'today'), y:L('ayer', 'yesterday'), w:L('en los últimos 7 días', 'in the last 7 days'), m:L('en este ciclo', 'this pay cycle')}[per];
+      say(L(`Has gastado <b>${money(tot, 'GBP', true)}</b> ${tg ? 'en ' + esc(tName(tg.t)) + ' ' : ''}${pl}`, `You've spent <b>${money(tot, 'GBP', true)}</b> ${tg ? 'on ' + esc(tName(tg.t)) + ' ' : ''}${pl}`) + (list.length ? ` (${list.length} ${L(list.length === 1 ? 'movimiento' : 'movimientos', list.length === 1 ? 'transaction' : 'transactions')}).` : '.')); return true;
+    }
+    if (F.length || B.length) {
+      const tg = F[0] || B[0], [k, id] = tg.t.split(':');
+      if (k === 'f') { const f = fund(id); say(L(`En <b>${esc(f.name)}</b> tienes <b>${money(+f.balance, f.cur, true)}</b>${f.target ? ` de un objetivo de ${money(f.target, f.cur)}` : ''}. Recibe ${money(+f.alloc || 0, f.cur)} al mes.`, `<b>${esc(f.name)}</b> has <b>${money(+f.balance, f.cur, true)}</b>${f.target ? ` out of a ${money(f.target, f.cur)} target` : ''}. It gets ${money(+f.alloc || 0, f.cur)} a month.`)); return true; }
+      const pr = projection(curKey()), r = pr.rows.find(x => x.b.id === id);
+      if (r) { say(L(`De <b>${esc(r.b.name)}</b> te quedan <b>${money(Math.max(0, r.est - r.spent))}</b> este ciclo (llevas ${money(r.spent)} de ${money(r.est)}).`, `You have <b>${money(Math.max(0, r.est - r.spent))}</b> left in <b>${esc(r.b.name)}</b> this cycle (${money(r.spent)} of ${money(r.est)} spent).`)); return true; }
+    }
+  }
+
+  // Corrección del último gasto: "quítalo del fondo de viajes", "ponlo en ocio", "eso era de regalos"
+  if (!A && T.length && /\b(quita|quitalo|quitala|quitar|sacalo|sacala|saca|descuenta|descuentalo|cargalo|cargala|carga|restalo|resta|ponlo|ponla|pon|pasalo|pasala|cambialo|cambiala|muevelo|muevela|metelo|apuntalo|era|eran|es de|va a|va en|son de|lo de|eso|esto|it was|that was|it s|its|should be|take it|take that|charge it|put it|put that|move it|move that|change it|from|out of|instead)\b/.test(n)) {
+    const tg = from || to || B[0] || F[0];
+    if (pending?.items?.length) {
+      const its = pending.items.filter(x => x.on); its.forEach(x => { x.t = tg.t; x.sure = true; }); refreshCard();
+      say(L(`Cambiado: ${its.length === 1 ? 'lo apunto' : 'los apunto'} en <b>${esc(tName(tg.t))}</b>. Pulsa Guardar o di "sí".`, `Changed: I'll put ${its.length === 1 ? 'it' : 'them'} in <b>${esc(tName(tg.t))}</b>. Tap Save or say "yes".`)); return true;
+    }
+    const last = (lastBatch || []).map(id => S.tx.find(x => x.id === id)).filter(Boolean);
+    const pool = last.length ? last : S.tx.filter(x => x.via === 'ramon' && Date.now() - (x.ts || 0) < 864e5).slice(-1);
+    if (pool.length) {
+      const [k, id] = tg.t.split(':'), lbl = pool.map(x => `${esc(x.desc || L('Gasto', 'Expense'))} (${money(+x.amount, x.cur, true)})`).join(', ');
+      propose(L(`¿Muevo ${lbl} a <b>${esc(tName(tg.t))}</b>${k === 'f' ? ` y lo descuento de ese fondo` : ''}?`, `Move ${lbl} to <b>${esc(tName(tg.t))}</b>${k === 'f' ? ` and take it from that fund` : ''}?`), () => {
+        pool.forEach(x => { undoFundEffect(x); delete x.fundAmt; x.cat = k === 'b' ? id : null; x.fund = k === 'f' ? id : null; applyFundEffect(x); });
+        return k === 'f' ? L(`Listo. ${esc(fund(id).name)} se queda en <b>${money(+fund(id).balance, fund(id).cur, true)}</b>.`, `Done. ${esc(fund(id).name)} now has <b>${money(+fund(id).balance, fund(id).cur, true)}</b>.`) : L(`Listo, ahora cuenta en ${esc(tName(tg.t))}.`, `Done, it now counts under ${esc(tName(tg.t))}.`);
+      }); return true;
+    }
+    if (/^(ponlo|ponla|pasalo|cambialo|quitalo|sacalo|cargalo|eso|esto|it|that|put it|move it|take it|charge it)\b/.test(n)) { say(L('No tengo ningún gasto reciente que cambiar. Dime el gasto entero, por ejemplo "cena 30 de ocio".', 'I don\'t have a recent expense to change. Tell me the whole thing, e.g. "dinner 30 from leisure".')); return true; }
+  }
+
+  const fixedW = /\b(gastos? fijos?|fijo|fijos|suscripcion|suscripciones|me he suscrito|me he apuntado|domiciliacion|domiciliado|recibo|cuota|fixed (cost|expense|bill|payment)s?|recurring|subscription|subscribed|signed up|direct debit|standing order|membership)\b/.test(n);
+  const monthlyW = /\b(al mes|cada mes|todos los meses|mensual|mensuales|a la semana|cada semana|semanal|al ano|anual|a month|per month|every month|monthly|a week|per week|weekly|a year|per year|yearly|annual)\b/.test(n);
+  const delW = /\b(quita|quitar|quitame|borra|borrar|elimina|eliminar|cancela|cancelar|he cancelado|cancelado|ya no pago|ya no tengo|me he dado de baja|me di de baja|dado de baja|remove|delete|cancel|cancelled|canceled|stop paying|no longer (pay|have)|unsubscribed|got rid of)\b/.test(n);
+  const ff = findFixed(n);
+
+  // Gastos fijos: borrar
+  if (ff && delW && !A) { propose(L(`¿Quito el gasto fijo <b>${esc(ff.name)}</b> (${money(+ff.amount, ff.cur, true)} al mes)?`, `Remove the fixed cost <b>${esc(ff.name)}</b> (${money(+ff.amount, ff.cur, true)} a month)?`), () => { S.fixed = S.fixed.filter(x => x !== ff); return L(`He quitado ${esc(ff.name)}. Ahora tus fijos suman <b>${money(fixedTotal())}</b> al mes, y lo que sobra se reparte en tus fondos.`, `I've removed ${esc(ff.name)}. Your fixed costs are now <b>${money(fixedTotal())}</b> a month, and the difference goes to your funds.`); }); return true; }
+  // Gastos fijos: cambiar importe
+  if (ff && A && /\b(ahora|sube|subido|baja|bajado|cuesta|vale|pasa a|cambia|cambiado|actualiza|now|costs|cost|goes up|went up|gone up|increase|increased|raise|raised|lower|lowered|change|changed|update|is)\b/.test(n) && !/\b(nuevo|nueva|new)\b/.test(n)) {
+    const v = perMonth(A.v, periodOf(n));
+    propose(L(`¿Cambio <b>${esc(ff.name)}</b> de ${money(+ff.amount, ff.cur, true)} a <b>${money(v, A.explicit ? A.cur : ff.cur, true)}</b> al mes?`, `Change <b>${esc(ff.name)}</b> from ${money(+ff.amount, ff.cur, true)} to <b>${money(v, A.explicit ? A.cur : ff.cur, true)}</b> a month?`), () => { ff.prevAmount = +ff.amount; ff.changedAt = ymd(today()); ff.amount = v; if (A.explicit) ff.cur = A.cur; return L(`Actualizado. Tus fijos suman ahora <b>${money(fixedTotal())}</b> al mes.`, `Updated. Your fixed costs now add up to <b>${money(fixedTotal())}</b> a month.`); }); return true;
+  }
+  if (!ff && A && /\b(ahora cuesta|ahora vale|ha subido a|sube a|now costs|now cost|went up to|has gone up to|goes up to)\b/.test(n)) {
+    const nm = cleanName(s, ['ahora', 'cuesta', 'vale', 'subido', 'sube', 'now', 'costs', 'went', 'gone', 'goes', 'up', 'has']);
+    if (nm) { const v = perMonth(A.v, periodOf(n)), dd = dayIn(n) || today().getDate(); propose(L(`No tenía <b>${esc(nm)}</b> en tus gastos fijos. ¿Lo añado con <b>${money(v, A.cur, true)}</b> al mes, el día ${dd}?`, `I didn't have <b>${esc(nm)}</b> in your fixed costs. Add it at <b>${money(v, A.cur, true)}</b> a month, on day ${dd}?`), () => { S.fixed.push({id:uid(), name:nm, amount:v, cur:A.cur, day:dd, account:MAINA(), kind:fixedKind(nrm(nm)), active:true}); return L(`Añadido. Tus fijos suman <b>${money(fixedTotal())}</b> al mes.`, `Added. Your fixed costs add up to <b>${money(fixedTotal())}</b> a month.`); }); return true; }
+  }
+  // Gastos fijos: crear
+  const createW = /\b(nuevo|nueva|crea|crear|anade|anadir|apunta|pon|ponme|tengo|empiezo|empezado|voy a pagar|pago|new|add|create|set up|i have|i pay|i ll pay|starting|started)\b/.test(n);
+  if ((fixedW && !(B.length && /presupuesto|budget/.test(n))) || (monthlyW && createW && !F.length && !B.length && !/presupuesto|budget|ahorr|sav/.test(n) && A)) {
+    const p = periodOf(n), day = dayIn(n);
+    const build = (name, am) => {
+      const v = perMonth(am.v, p), dd = day || today().getDate(), kind = fixedKind(nrm(name));
+      propose(L(`Nuevo gasto fijo: <b>${esc(name)}</b>, <b>${money(v, am.cur, true)}</b> al mes${p !== 'm' ? ` (${money(am.v, am.cur, true)} ${p === 'w' ? 'a la semana' : 'al año'})` : ''}, el día ${dd}, desde ${esc(accName(MAINA()))}.${day ? '' : ' <span class="xs mute">Si se cobra otro día, dímelo después.</span>'}`, `New fixed cost: <b>${esc(name)}</b>, <b>${money(v, am.cur, true)}</b> a month${p !== 'm' ? ` (${money(am.v, am.cur, true)} ${p === 'w' ? 'a week' : 'a year'})` : ''}, on day ${dd}, from ${esc(accName(MAINA()))}.${day ? '' : ' <span class="xs mute">If it goes out on another day, tell me afterwards.</span>'}`), () => {
+        S.fixed.push({id:uid(), name, amount:v, cur:am.cur, day:dd, account:MAINA(), kind, active:true});
+        return L(`Añadido. Tus fijos suman <b>${money(fixedTotal())}</b> al mes y ya lo he tenido en cuenta en tu reparto y tu previsión.`, `Added. Your fixed costs add up to <b>${money(fixedTotal())}</b> a month, and your split and forecast already include it.`);
+      });
+    };
+    const name = cleanName(s);
+    const go = am => name ? build(name, am) : ask(L('¿Cómo se llama ese gasto fijo?', 'What\'s that fixed cost called?'), 'text', nm => build(nm, am));
+    if (A) go(A); else ask(L(`¿Cuánto es${name ? ' ' + esc(name) : ''} y cada cuánto? Por ejemplo "12,99 al mes".`, `How much is${name ? ' ' + esc(name) : ' it'} and how often? For example "12.99 a month".`), 'amount', am => go(am));
+    return true;
+  }
+
+  // Presupuestos: "sube el presupuesto de ocio a 300"
+  if (B.length && A && /\b(presupuesto|budget|limite|limit|como mucho|maximo|max|at most|no mas de)\b/.test(n)) {
+    const b = budget(B[0].t.slice(2)), v = perMonth(A.v, periodOf(n));
+    propose(L(`¿Pongo el presupuesto de <b>${esc(b.name)}</b> en <b>${money(v)}</b> al mes (ahora ${money(b.est)})?`, `Set your <b>${esc(b.name)}</b> budget to <b>${money(v)}</b> a month (now ${money(b.est)})?`), () => { b.est = v; return L(`Hecho. Lo que cambie se ajusta en tu fondo de ${esc(fund(S.settings.extraTo)?.name || 'Ahorro')}.`, `Done. The difference is adjusted in your ${esc(fund(S.settings.extraTo)?.name || 'Savings')} fund.`); }); return true;
+  }
+
+  // Crear un fondo: "crea un fondo para el coche de 3000"
+  if (/\b(crea|crear|creame|abre|abrir|nuevo|nueva|quiero|monta|hazme|create|new|open|start|set up|make)\b/.test(n) && /\b(fondo|bote|hucha|fund|pot|objetivo|meta|goal)\b/.test(n) && !to && !from) {
+    const tgt = A, al = AM.find(x => x !== A && x.v) || null, nm0 = cleanName(s, ['para', 'el', 'for', 'of', 'de']);
+    const build = name => {
+      const mon = monthlyW ? (al || A) : null, target = monthlyW && !al ? 0 : tgt?.v || 0;
+      propose(L(`Nuevo fondo <b>${esc(name)}</b>${target ? `, objetivo <b>${money(target)}</b>` : ''}${mon ? `, ${money(mon.v)} al mes` : ''}.`, `New fund <b>${esc(name)}</b>${target ? `, target <b>${money(target)}</b>` : ''}${mon ? `, ${money(mon.v)} a month` : ''}.`), () => {
+        S.funds.push({id:'f' + uid(), name, icon:'other', color:PALETTE[S.funds.length % PALETTE.length], alloc:mon ? mon.v : 0, balance:0, cur:'GBP', target, account:fund('ahorro')?.account || MAINA(), kind:'save'});
+        return L(`Creado. Lo tienes en Fondos${mon ? '' : '; dime "pon 100 al mes en ' + esc(name) + '" para que reciba dinero cada mes'}.`, `Created. It's in Funds${mon ? '' : '; say "put 100 a month into ' + esc(name) + '" so it gets money every month'}.`);
+      });
+    };
+    if (nm0) build(nm0); else ask(L('¿Para qué es el fondo? Dime un nombre.', 'What\'s the fund for? Give me a name.'), 'text', build);
+    return true;
+  }
+
+  // Aportación mensual: "pon 100 al mes en viajes"
+  if (monthlyW && A && (to || F[0]) && !/\b(gasto|gastado|spent|spend)\b/.test(n)) {
+    const f = fund((to || F[0]).t.slice(2)), v = perMonth(A.v, periodOf(n));
+    propose(L(`¿Pongo <b>${money(v, f.cur)}</b> al mes en <b>${esc(f.name)}</b> (ahora ${money(+f.alloc || 0, f.cur)})?`, `Put <b>${money(v, f.cur)}</b> a month into <b>${esc(f.name)}</b> (now ${money(+f.alloc || 0, f.cur)})?`), () => { f.alloc = v; const u = unassigned(planKey()); return L(`Hecho. ${u < -1 ? `Ojo: ahora repartes ${money(-u)} más de lo que cobras; baja otro fondo.` : `Te quedan ${money(Math.max(0, u))} sin repartir, que van a ${esc(fund(S.settings.extraTo)?.name || 'Ahorro')}.`}`, `Done. ${u < -1 ? `Careful: you're now assigning ${money(-u)} more than you earn; lower another fund.` : `${money(Math.max(0, u))} is left unassigned and goes to ${esc(fund(S.settings.extraTo)?.name || 'Savings')}.`}`); }); return true;
+  }
+
+  // Invertir: "he invertido 200 en acciones de Apple"
+  if (/\b(invertido|invierto|invertir|inverti|invertimos|he comprado acciones|compre acciones|comprado acciones|acciones de|fondo indexado|etf|invested|invest|investing in|bought (some )?(shares|stocks|etfs?)|put .* (in|into) (stocks|shares|the market))\b/.test(n) && A) {
+    const inv = fund('inversion') || S.funds.find(f => f.kind === 'invest');
+    const what = (raw.replace(/\s+(con|with|from|de mis|de mi|desde|using|out of)\b.*$/i, '').match(/\b(?:acciones de|en acciones de|shares (?:of|in)|stock in|en el|en la|en|in|into)\s+([A-Za-z][\w.&' -]{1,24})$/i) || [])[1]?.trim().replace(/^(acciones|shares|stocks|bolsa|the|el|la)\s*/i, '') || '';
+    const src = from && from.t.slice(2) !== inv?.id ? fund(from.t.slice(2)) : null;
+    const done = sf => {
+      if (!inv) { say(L('No tienes un fondo de Inversión. Créalo en Fondos y vuelve a decírmelo.', 'You don\'t have an Investing fund. Create it in Funds and tell me again.')); return; }
+      if (sf && sf !== inv) propose(L(`¿Paso <b>${money(A.v, A.cur, true)}</b> de <b>${esc(sf.name)}</b> a <b>${esc(inv.name)}</b>${what ? ` (invertido en ${esc(what)})` : ''}?`, `Move <b>${money(A.v, A.cur, true)}</b> from <b>${esc(sf.name)}</b> to <b>${esc(inv.name)}</b>${what ? ` (invested in ${esc(what)})` : ''}?`), () => { moveFunds(sf, inv, sf.cur === A.cur ? A.v : fromGBP(toGBP(A.v, A.cur), sf.cur)); (S.invLog ||= []).push({date:ymd(today()), amount:A.v, cur:A.cur, what}); return L(`Hecho. ${esc(sf.name)}: ${money(+sf.balance, sf.cur, true)} · ${esc(inv.name)}: <b>${money(+inv.balance, inv.cur, true)}</b>.`, `Done. ${esc(sf.name)}: ${money(+sf.balance, sf.cur, true)} · ${esc(inv.name)}: <b>${money(+inv.balance, inv.cur, true)}</b>.`); });
+      else propose(L(`Apunto que has invertido <b>${money(A.v, A.cur, true)}</b>${what ? ` en ${esc(what)}` : ''} con el dinero de <b>${esc(inv.name)}</b>. El dinero sigue siendo tuyo (ahora en acciones), así que el fondo no baja.`, `I'll log that you invested <b>${money(A.v, A.cur, true)}</b>${what ? ` in ${esc(what)}` : ''} with the money in <b>${esc(inv.name)}</b>. It's still your money (now in shares), so the fund doesn't go down.`), () => { (S.invLog ||= []).push({date:ymd(today()), amount:A.v, cur:A.cur, what}); return L(`Apuntado. Si quieres ver su valor en directo, añádela en Mercados → Tus acciones.`, `Logged. To see its live value, add it in Markets → Your shares.`); });
+    };
+    if (src || from?.t.slice(2) === inv?.id) done(src || inv);
+    else ask(L(`¿De dónde ha salido el dinero? Dime "de Inversión" si ya estaba en tu cuenta de inversión, o "de Ahorro" (u otro fondo) si lo has sacado de ahí.`, `Where did the money come from? Say "from Investing" if it was already in your investment account, or "from Savings" (or another fund) if you took it from there.`), 'fund', f => done(f));
+    return true;
+  }
+
+  // Mover entre fondos: "mueve 100 de ahorro a viajes"
+  if (A && from && to && from.t !== to.t && to.t[0] === 'f' && from.t[0] === 'f' || A && to?.t[0] === 'f' && /\b(mueve|mover|muevo|movido|pasa|pasar|paso|pasado|transfiere|transferir|transferido|traspasa|traspaso|traslada|move|moved|transfer|transferred|shift|shifted)\b/.test(n)) {
+    const b = fund(to.t.slice(2));
+    const go = a => { if (a === b) { say(L('El origen y el destino son el mismo fondo.', 'That\'s the same fund twice.')); return; } propose(L(`¿Muevo <b>${money(A.v, a.cur, true)}</b> de <b>${esc(a.name)}</b> a <b>${esc(b.name)}</b>?`, `Move <b>${money(A.v, a.cur, true)}</b> from <b>${esc(a.name)}</b> to <b>${esc(b.name)}</b>?`), () => { moveFunds(a, b, A.v); return L(`Movido. ${esc(a.name)}: ${money(+a.balance, a.cur, true)} · ${esc(b.name)}: <b>${money(+b.balance, b.cur, true)}</b>.`, `Moved. ${esc(a.name)}: ${money(+a.balance, a.cur, true)} · ${esc(b.name)}: <b>${money(+b.balance, b.cur, true)}</b>.`); }); };
+    if (from && from.t[0] === 'f') go(fund(from.t.slice(2))); else ask(L(`¿De qué fondo saco los ${money(A.v, A.cur, true)}?`, `Which fund should the ${money(A.v, A.cur, true)} come from?`), 'fund', go);
+    return true;
+  }
+
+  // Poner el saldo de un fondo: "tengo 1500 en ahorro", "el fondo de viajes tiene 300"
+  if (A && F.length && /\b(tengo|hay|tiene|tienen|ahora tengo|me quedan|quedan|el saldo|saldo|balance|i have|i ve got|ive got|there s|has|have got|is at|stands at|real)\b/.test(n) && !/\b(gastado|gaste|pagado|pague|comprado|spent|paid|bought|metido|anade|ingresado|added|put)\b/.test(n)) {
+    const f = fund(F[0].t.slice(2)), v = A.cur === f.cur || !A.explicit ? A.v : fromGBP(toGBP(A.v, A.cur), f.cur);
+    propose(L(`¿Ajusto el saldo de <b>${esc(f.name)}</b> a <b>${money(v, f.cur, true)}</b>? (ahora pone ${money(+f.balance, f.cur, true)})`, `Set <b>${esc(f.name)}</b> to <b>${money(v, f.cur, true)}</b>? (it shows ${money(+f.balance, f.cur, true)} now)`), () => { f.balance = round2(v); return L(`Hecho, ${esc(f.name)} tiene ahora ${money(v, f.cur, true)}.`, `Done, ${esc(f.name)} now has ${money(v, f.cur, true)}.`); }); return true;
+  }
+
+  // Meter dinero en un fondo o ingresos extra: "he metido 100 en ahorro", "me han regalado 50", "me han devuelto 20"
+  const inW = /\b(he metido|metido|meto|mete|metele|anade|anadele|anadir|suma|sumale|ingresa|ingresado|he ahorrado|ahorrado|guarda|guardado|aparta|apartado|deposita|depositado|put|add|added|deposit|deposited|saved|stash|stashed|top up|topped up)\b/.test(n);
+  const incW = /\b(me han dado|me dieron|me han regalado|me regalaron|regalo de|he recibido|recibido|he ganado|gane|me han devuelto|me devolvieron|devolucion|reembolso|bizum de|me han pagado|me pagaron|me ha llegado|me llego|extra|got|received|earned|won|refund|refunded|was given|got given|gave me|paid me|cashback|bonus|prima)\b/.test(n) && !/\b(he cobrado|cobrado|cobre|nomina|salary|wage|payslip|got paid|been paid|was paid|payday)\b/.test(n);
+  if (A && (incW || (inW && (to || F[0]))) && !from) {
+    const f = to ? fund(to.t.slice(2)) : F[0] ? fund(F[0].t.slice(2)) : fund(S.settings.extraTo) || fund('ahorro');
+    const why = incW ? L('dinero extra', 'extra money') : L('aportación', 'top-up');
+    propose(L(`¿Sumo <b>${money(A.v, A.cur, true)}</b> a <b>${esc(f.name)}</b> (${why})?${!to && !F[0] ? ` <span class="xs mute">Si va a otro fondo, dime "a viajes", "a regalos"…</span>` : ''}`, `Add <b>${money(A.v, A.cur, true)}</b> to <b>${esc(f.name)}</b> (${why})?${!to && !F[0] ? ` <span class="xs mute">If it goes to another fund, say "to travel", "to gifts"…</span>` : ''}`), () => { addToFund(f, A.v, A.cur); return L(`Hecho. ${esc(f.name)} tiene ahora <b>${money(+f.balance, f.cur, true)}</b>.`, `Done. ${esc(f.name)} now has <b>${money(+f.balance, f.cur, true)}</b>.`); }, {reFrom:a => a === f ? say(L('Es el mismo fondo.', 'That\'s the same fund.')) : propose(L(`¿Muevo <b>${money(A.v, a.cur, true)}</b> de <b>${esc(a.name)}</b> a <b>${esc(f.name)}</b>?`, `Move <b>${money(A.v, a.cur, true)}</b> from <b>${esc(a.name)}</b> to <b>${esc(f.name)}</b>?`), () => { moveFunds(a, f, A.v); return L(`Movido. ${esc(a.name)}: ${money(+a.balance, a.cur, true)} · ${esc(f.name)}: <b>${money(+f.balance, f.cur, true)}</b>.`, `Moved. ${esc(a.name)}: ${money(+a.balance, a.cur, true)} · ${esc(f.name)}: <b>${money(+f.balance, f.cur, true)}</b>.`); })}); return true;
+  }
+
+  // Deudas nuevas: "le debo 300 a Juan, le pagaré 50 al mes"
+  if (A && /\b(debo|le debo|les debo|me han prestado|me prestaron|me ha prestado|prestamo|i owe|owe|lent me|borrowed|loan)\b/.test(n) && !/\b(me debe|owes me)\b/.test(n)) {
+    const NOTWHO = /^(month|months|mes|meses|week|semana|year|ano|año|the|el|la|pay|pagar|le|les|me|him|her|them)$/i;
+    const whoM = raw.match(/\b(?:owe|debo a|le debo a|les debo a|debo al|le debo al)\s+(?:my\s+|mi\s+|the\s+|el\s+|la\s+)?([A-Za-zÁÉÍÓÚáéíóúñÑ]{2,})/i) || raw.match(/\b(?:a|to)\s+(?:mi\s+|my\s+)?([A-Za-zÁÉÍÓÚáéíóúñÑ]{2,})\b(?!\s+(?:month|mes|week|semana|year))/i);
+    const who0 = whoM && !NOTWHO.test(whoM[1]) ? cap(whoM[1]) : '';
+    let who = who0 || cap(((raw.match(/\b(?:a|to|de|from)\s+(?:mi\s+|my\s+)?([A-Za-zÁÉÍÓÚáéíóúñÑ]{2,}(?:\s+[A-Za-zÁÉÍÓÚáéíóúñÑ]{2,})?)\s*(?:[,.]|$|\s+(?:y|and|le|pagar|pay|al|a la|cada|\d))/i) || [])[1] || '').trim()) || '';
+    if (NOTWHO.test(who.split(' ')[0] || '')) who = '';
+    const tot = AM.find(x => !monthlyW || x !== AM[AM.length - 1]) || A, mon = monthlyW && AM.length > 1 ? AM[AM.length - 1] : null;
+    const build = (name, m) => {
+      const sched = []; let left = tot.v; for (let i = 0; left > .004 && i < 120; i++) { const v = round2(Math.min(m, left)); sched.push({key:addKey(planKey(), i + (S.cycles[planKey()]?.dist ? 1 : 0)), amount:v}); left -= v; }
+      propose(L(`Nueva deuda con <b>${esc(name)}</b>: <b>${money(tot.v, tot.cur)}</b>, pagando ${money(m, tot.cur)} al mes (${sched.length} ${sched.length === 1 ? 'pago' : 'pagos'}). La app apartará cada pago al repartir la nómina.`, `New debt with <b>${esc(name)}</b>: <b>${money(tot.v, tot.cur)}</b>, paying ${money(m, tot.cur)} a month (${sched.length} ${sched.length === 1 ? 'payment' : 'payments'}). The app will set each payment aside when it splits your pay.`), () => { (S.debts ||= []).push({id:'d' + uid(), name, cur:tot.cur, total:tot.v, paid:0, account:MAINA(), schedule:sched}); return L('Apuntada. La ves en Fondos → Deudas. Cuando pagues, dime "le he pagado a ' + esc(name) + '".', 'Saved. You\'ll find it in Funds → Debts. When you pay, say "I paid ' + esc(name) + '".'); });
+    };
+    const withName = name => mon ? build(name, mon.v) : ask(L(`¿Cuánto le vas a pagar al mes? (Si es todo de golpe, dime ${NF2.format(tot.v)}).`, `How much will you pay a month? (If it's all at once, say ${NF2.format(tot.v)}).`), 'amount', a => build(name, a.v));
+    if (who) withName(who); else ask(L('¿A quién se lo debes?', 'Who do you owe it to?'), 'text', withName);
+    return true;
+  }
+
+  // Borrar un gasto: "borra el gasto del café", "delete the coffee"
+  if (delW && !ff) {
+    const words = stripWords(n, ['borra', 'borrar', 'borrame', 'elimina', 'eliminar', 'quita', 'quitar', 'quitame', 'gasto', 'gastos', 'movimiento', 'apunte', 'ultimo', 'ultima', 'delete', 'remove', 'expense', 'transaction', 'entry', 'last', 'cancela', 'cancel', 'cancelled', 'canceled', 'cancelado', 'he', 'ya', 'no', 'pago', 'longer', 'dado', 'baja', 'stop', 'paying', 'got', 'rid', 'please', 'porfa', 'por', 'favor']).split(' ').filter(w => w.length > 2 && !/^\d+$/.test(w));
+    const lastW = /\b(ultimo|ultima|last)\b/.test(n);
+    const cand = S.tx.filter(x => !x.adj && (lastW && !words.length || words.length && words.every(w => nrm(x.desc).includes(w))) && (!A || Math.abs(toGBP(+x.amount, x.cur) - toGBP(A.v, A.cur)) < .01)).sort((a, b) => (b.ts || 0) - (a.ts || 0))[0];
+    if (cand) { propose(L(`¿Borro <b>${esc(cand.desc || 'Gasto')}</b> de ${money(+cand.amount, cand.cur, true)} (${fmtDay(parseYMD(cand.date))})?`, `Delete <b>${esc(cand.desc || 'Expense')}</b> for ${money(+cand.amount, cand.cur, true)} (${fmtDay(parseYMD(cand.date))})?`), () => { undoFundEffect(cand); S.tx = S.tx.filter(x => x !== cand); return L('Borrado.', 'Deleted.'); }, {ok:L('Sí, bórralo', 'Yes, delete it')}); return true; }
+    if (/\b(gasto|gastos|movimiento|apunte|expense|transaction|entry)\b/.test(n) || !A) { const what = restoreWords(words.join(' '), raw); if (what && !/\b(gasto|gastos|movimiento|expense|transaction)\b/.test(n)) { say(L(`No encuentro "${esc(what)}" ni en tus gastos fijos ni en tus gastos apuntados.`, `I can't find "${esc(what)}" in your fixed costs or your logged expenses.`)); return true; } say(L('No encuentro ese gasto. Dime el concepto o el importe, por ejemplo "borra el café de 3,40".', 'I can\'t find that expense. Tell me what it was or the amount, e.g. "delete the 3.40 coffee".')); return true; }
+  }
+
+  // Retirar de un fondo sin más: "saca 50 del ahorro"
+  if (A && from && from.t[0] === 'f' && /\b(saca|sacar|sacado|saco|retira|retirar|retirado|retiro|quita|quitar|quitado|resta|restar|withdraw|withdrew|withdrawn|took out|take out|taken out|take|took)\b/.test(n) && !to && !B.length) {
+    const f = fund(from.t.slice(2)), why = cleanName(s.replace(from.phrase, ' '), ['saca', 'sacar', 'sacado', 'saco', 'retira', 'retirar', 'retirado', 'retiro', 'quita', 'quitar', 'quitado', 'resta', 'restar', 'withdraw', 'withdrew', 'withdrawn', 'took', 'take', 'taken', 'out', 'from', 'desde', 'del']).replace(new RegExp('\\b' + nrm(f.name) + '\\b', 'i'), '').trim();
+    propose(L(`¿Saco <b>${money(A.v, A.cur, true)}</b> de <b>${esc(f.name)}</b>${why ? ` para ${esc(why)}` : ''}? Le quedarán ${money(+f.balance - (f.cur === A.cur ? A.v : fromGBP(toGBP(A.v, A.cur), f.cur)), f.cur, true)}.`, `Take <b>${money(A.v, A.cur, true)}</b> out of <b>${esc(f.name)}</b>${why ? ` for ${esc(why)}` : ''}? It'll have ${money(+f.balance - (f.cur === A.cur ? A.v : fromGBP(toGBP(A.v, A.cur), f.cur)), f.cur, true)} left.`), () => { fundTx(f, A.v, A.cur, why || L('Retirada', 'Withdrawal')); return L(`Hecho. ${esc(f.name)} tiene ahora <b>${money(+f.balance, f.cur, true)}</b>.`, `Done. ${esc(f.name)} now has <b>${money(+f.balance, f.cur, true)}</b>.`); }); return true;
+  }
+  return false;
+}
+function noAmountSpend(raw) {
+  const n = nrm(raw);
+  if (/\b(le he pagado|les he pagado|he pagado a|i paid (back )?(my )?(mum|mom|dad|[a-z]+$)|paid back)\b/.test(n) && !(S.debts || []).length) { say(L('No tienes ninguna deuda apuntada. Si quieres, dime por ejemplo "le debo 300 a Álex, le pagaré 50 al mes".', 'You don\'t have any debts logged. If you like, tell me something like "I owe Alex 300, paying 50 a month".')); return true; }
+  if (!/\b(gastado|gaste|gastao|pagado|pague|comprado|compre|me he pillado|pillado|me ha costado|costo|cuesta|spent|paid|bought|cost me|got myself|treated myself|purchased)\b/.test(n) && !categorize(stripWords(n)).t) return false;
+  const d = stripWords(n, ['gasto', 'expense']);
+  if (!d) return false;
+  ask(L(`¿Cuánto te ha costado${d ? ' ' + esc(d) : ''}?`, `How much was${d ? ' ' + esc(d) : ' it'}?`), 'amount', a => runExpense(raw + ' ' + a.v + (a.cur === 'EUR' ? ' euros' : ' libras')));
+  return true;
+}
+function runExpense(t) {
+  const items = parsePhrase(t);
+  if (!items.length) return false;
+  items.forEach(it => { it.dup = !!findDup(it); if (it.dup) it.on = false; });
+  pending = {items, mode:'manual'};
+  const unsure = items.filter(x => !x.t);
+  say(unsure.length ? L(`Esto es lo que he entendido. ¿Dónde va <b>${esc(unsure[0].desc || 'el gasto')}</b>? Dime "comida", "ocio", "del fondo de viajes"… o toca la etiqueta (y lo recordaré).`, `Here's what I understood. Where does <b>${esc(unsure[0].desc || 'it')}</b> go? Say "food", "leisure", "from my travel fund"… or tap the label (and I'll remember).`) : items.some(x => x.dup) ? L('Ojo: hay algo que parece que ya tenías apuntado, lo he dejado sin marcar.', 'Careful: something looks like it was already logged, so I left it unticked.') : L('Esto es lo que he entendido. ¿Lo guardo?', 'Here\'s what I understood. Shall I save it?'));
+  say(itemsCard(items, 'manual'), {card:true});
+  return true;
+}
+const EXAMPLES = () => EN ? [
+  ['Expenses', ['coffee 3.40', 'dinner 45 on Friday and taxi 12', 'I spent 189 pounds on flights from my travel fund', 'twenty five quid at Tesco yesterday', 'gift for mum 30 euros']],
+  ['Funds', ['move 100 from savings to travel', 'take 50 out of my buffer', 'I got 40 cashback', 'I have 1500 in savings', 'put 100 a month into gifts', 'create a car fund of 3000']],
+  ['Investing', ['I invested 200 in Apple shares from savings']],
+  ['Fixed costs and budgets', ['new fixed cost Netflix 10.99 on the 5th', 'Spotify now costs 12.99', 'I cancelled the gym', 'set my leisure budget to 300']],
+  ['Debts', ['I owe Alex 300, paying 50 a month', 'I paid mum']],
+  ['Questions', ['how much is left?', 'how much is in travel?', 'how much did I spend on food this week?', 'when do I get paid?', 'my fixed costs']],
+  ['Fixing things', ['put it in leisure', 'delete the coffee', 'undo']],
+] : [
+  ['Gastos', ['café 3,40', 'cena 45 el viernes y taxi 12', 'me he gastado 189 libras del fondo de viajes en vuelos', 'veinticinco pavos en el Mercadona ayer', 'regalo para mamá 30 euros']],
+  ['Fondos', ['mueve 100 de ahorro a viajes', 'saca 50 del margen', 'me han devuelto 40', 'tengo 1500 en ahorro', 'pon 100 al mes en regalos', 'crea un fondo para el coche de 3000']],
+  ['Inversión', ['he invertido 200 en acciones de Apple con mis ahorros']],
+  ['Gastos fijos y presupuestos', ['nuevo gasto fijo Netflix 10,99 el día 5', 'Spotify ahora cuesta 12,99', 'he cancelado el gimnasio', 'sube el presupuesto de ocio a 300']],
+  ['Deudas', ['le debo 300 a Álex, le pagaré 50 al mes', 'le he pagado a mamá']],
+  ['Preguntas', ['¿cuánto me queda?', '¿cuánto tengo en viajes?', '¿cuánto he gastado en comida esta semana?', '¿cuándo cobro?', 'mis gastos fijos']],
+  ['Corregir', ['ponlo en ocio', 'borra el café', 'deshacer']],
+];
+function examplesSheet() {
+  openSheet(`<h2>${L(`Qué le puedes decir a ${ASSIST}`, `What you can tell ${ASSIST}`)}</h2><p class="small mute">${L('Escríbelo o dilo con el micro, como te salga. Entiendo español e inglés. Toca un ejemplo para probarlo.', 'Type it or say it with the mic, however you like. I understand English and Spanish. Tap an example to try it.')}</p>
+    ${EXAMPLES().map(([h, xs]) => `<div class="b small" style="margin-top:6px">${h}</div><div class="chips">${xs.map(x => `<button class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>`).join('')}`, sh => {
+    sh.setAttribute('data-noi18n', '');
+    $$('[data-ex]', sh).forEach(b => b.onclick = () => { closeSheet(); const i = $('#rIn'); if (i) { i.value = b.dataset.ex; i.focus(); } });
+  });
+}
+
 /* Chat */
 let CHAT = [], pending = null, lastBatch = null;
 const say = (html, opts = {}) => { CHAT.push({who:'r', html, ...opts}); };
@@ -2283,6 +2672,7 @@ function handle(text) {
   const t = text.trim(); if (!t) return;
   me(t);
   const n = norm(t);
+  if (smart(t)) return;
   if (/(he cobrado|me han pagado|me han ingresado|ya cobre|cobre|me ha llegado la nomina|nomina de|i ve been paid|ive been paid|i got paid|got paid|been paid|i was paid|my salary|payday|pay came in|salary came in)/.test(n)) {
     const key = planKey(), c = S.cycles[key], m = t.match(/(\d[\d.,]*\d|\d)/), inc = m ? parseNum(m[1]) : 0;
     if (inc > 100) {
@@ -2295,7 +2685,7 @@ function handle(text) {
   }
   // Correcciones: "Sainsbury's es comida", "X significa ocio", "X va a viajes"
   const cm = t.match(/^(.+?)\s+(?:es|son|significa|significan|va a|van a|=|->|→|cuenta como|ponlo en|en|is|are|means|goes to|go to|goes in|counts as|belongs to|put in)\s+(.+)$/i);
-  if (cm && !/\d/.test(cm[1]) && !/\d/.test(cm[2])) {
+  if (cm && !/^(ponlo|ponla|pasalo|pasala|cambialo|quitalo|sacalo|cargalo|metelo|eso|esto|lo|la|it|that|this|put it|move it)$/i.test(nrm(cm[1])) && !/\d/.test(prep(cm[1])) && !/\d/.test(prep(cm[2]))) {
     const target = resolveTarget(cm[2]);
     if (target) {
       const key = merchantKey(cm[1]) || norm(cm[1]);
@@ -2310,7 +2700,7 @@ function handle(text) {
     }
   }
   if (/^(olvida|borra la regla( de)?|forget|delete the rule( for)?)\s+/i.test(t)) { const k = merchantKey(t.replace(/^(olvida|borra la regla( de)?|forget|delete the rule( for)?)\s+/i, '')); if (S.rules?.[k]) { delete S.rules[k]; save(); say(`Olvidado: ya no sé qué es <b>${esc(k)}</b>.`); } else say('No tenía ninguna regla con ese nombre.'); return; }
-  if (/^(deshacer|deshaz|borra lo ultimo|borra lo último|undo|delete the last|remove the last)/i.test(n)) { if (lastBatch?.length) { lastBatch.forEach(id => { const x = S.tx.find(y => y.id === id); if (x) undoFundEffect(x); }); S.tx = S.tx.filter(x => !lastBatch.includes(x.id)); save(); say(`Hecho, he borrado los ${lastBatch.length} últimos.`); lastBatch = null; } else say('No hay nada reciente que deshacer.'); return; }
+  if (/^(deshacer|deshaz|deshazlo|borra lo ultimo|borra lo último|undo|delete the last|remove the last)/i.test(n)) { if (SNAP && SNAPT > BATCHT) { S = migrate(JSON.parse(SNAP)); SNAP = null; save(); say(L('Deshecho: lo he dejado como estaba.', 'Undone: everything is back as it was.')); return; } if (lastBatch?.length) { lastBatch.forEach(id => { const x = S.tx.find(y => y.id === id); if (x) undoFundEffect(x); }); S.tx = S.tx.filter(x => !lastBatch.includes(x.id)); save(); say(lastBatch.length === 1 ? L('Hecho, he borrado el último gasto.', 'Done, I deleted the last expense.') : L(`Hecho, he borrado los ${lastBatch.length} últimos gastos.`, `Done, I deleted the last ${lastBatch.length} expenses.`)); lastBatch = null; } else say('No hay nada reciente que deshacer.'); return; }
   if (/(cuanto|que) me queda|cuanto llevo|como voy|how much (is |do i have )?left|what s left|whats left|how am i doing|how much can i spend/.test(n)) { const pr = projection(curKey()); say(`Te quedan <b>${money(Math.max(0, pr.est - pr.spent))}</b> de gasto variable hasta el día ${PD()}.<br>${pr.rows.map(r => `${esc(r.b.name)}: ${money(Math.max(0, r.est - r.spent))}`).join(' · ')}`); return; }
   if (/(he pagado|le he (dado|mandado|enviado|pagado)|ya (le )?pague|i paid|i ve paid|ive paid|i have paid|i sent|i ve sent|paid back)/.test(n) && (S.debts || []).length) {
     const d = S.debts.find(x => n.includes(norm(x.name)) || /\b(mum|mom|mother)\b/.test(n) && /^mam/.test(norm(x.name))) || (S.debts.length === 1 ? S.debts[0] : null);
@@ -2325,15 +2715,10 @@ function handle(text) {
   }
   if (/(transferencia|transfiero|mover|muevo|movimientos de la nomina|reparto|reparte|a donde|adonde|donde (va|van|pongo|meto|mando)|que (mando|envio|paso)|cobro|transfer|what do i move|what should i move|where does|where do i put|split my pay)/.test(n)) { sayTransfers(planKey()); return; }
   if (/^(reglas|que sabes|lo que sabes|rules|my rules|what do you know|what have you learned)/.test(n)) { const R = Object.entries(S.rules || {}); say(R.length ? 'Esto es lo que me has enseñado:<br>' + R.map(([k, v]) => `<b>${esc(k)}</b> → ${esc(targetName(v))}`).join('<br>') : 'Aún no me has enseñado nada. Dime por ejemplo "Sainsbury\'s es comida".'); return; }
-  if (/^(ayuda|help|que puedes hacer|what can you do)/.test(n)) { say('Puedo:<br>• Apuntar gastos: "café 3,40", "cena 45 el viernes y taxi 12"<br>• Leer tu extracto CSV de Monzo o Revolut sin duplicar nada<br>• Aprender: "Sainsbury\'s es comida", "Uber va a transporte"<br>• Decirte cuánto te queda: "¿cuánto me queda?"<br>• Decirte qué mover a cada cuenta al cobrar: "¿qué transfiero?"<br>• Enseñarte dónde está tu dinero: "¿dónde tengo mi dinero?"<br>• Apuntar un pago de una deuda: "le he pagado a mamá"<br>• Deshacer lo último: "deshacer"', {chips:[['Subir extracto', 'pickCSV']]}); return; }
-  const items = parsePhrase(t);
-  if (!items.length) { say('No he encontrado ningún importe. Prueba con algo como <b>"super 23,50"</b> o <b>"copas 30 el sábado"</b>.'); return; }
-  items.forEach(it => { it.dup = !!findDup(it); if (it.dup) it.on = false; });
-  pending = {items, mode:'manual'};
-  const unsure = items.filter(x => !x.t);
-  say(unsure.length ? `Esto es lo que he entendido. No sé dónde va <b>${esc(unsure[0].desc || 'el gasto')}</b>: toca la etiqueta para elegir (y lo recordaré).` : items.some(x => x.dup) ? 'Ojo: hay algo que parece que ya tenías apuntado, lo he dejado sin marcar.' : 'Esto es lo que he entendido:');
-  items.forEach(x => { if (!x.t) x.t = null; });
-  say(itemsCard(items, 'manual'), {card:true});
+  if (/^(ayuda|help|que puedes hacer|que se puede hacer|what can you do|what can i say|ejemplos|examples)/.test(n)) { say(L('Entiendo frases normales, en español o en inglés. Puedo:<br>• Apuntar gastos dichos como quieras, también de un fondo: "me he gastado 189 libras del fondo de viajes en vuelos"<br>• Mover dinero entre fondos, sacar dinero o sumar ingresos extra<br>• Apuntar inversiones<br>• Crear, cambiar o quitar gastos fijos, presupuestos, fondos y deudas<br>• Responder: cuánto te queda, cuánto tienes en un fondo, cuánto has gastado, cuándo cobras<br>• Leer tu extracto CSV sin duplicar nada<br>• Corregir: "ponlo en ocio", "deshacer"<br>Antes de cambiar nada te pido confirmación.', 'I understand normal sentences, in English or Spanish. I can:<br>• Log expenses however you say them, also from a fund: "I spent 189 pounds on flights from my travel fund"<br>• Move money between funds, take money out or add extra income<br>• Log investments<br>• Create, change or remove fixed costs, budgets, funds and debts<br>• Answer: how much is left, how much is in a fund, how much you spent, when you get paid<br>• Read your CSV statement without duplicating anything<br>• Fix things: "put it in leisure", "undo"<br>I always ask before changing anything.') + `<br><button class="btn ghost sm" style="margin-top:8px" data-act="rEx">${L('Ver ejemplos', 'See examples')}</button>`, {chips:[[L('Subir extracto', 'Upload statement'), 'pickCSV']]}); return; }
+  if (runExpense(t)) return;
+  if (noAmountSpend(t)) return;
+  say(L('No te he entendido del todo. Puedo apuntar gastos, mover dinero entre fondos, crear gastos fijos, fondos y deudas, y responder preguntas. Mira ejemplos aquí:', 'I didn\'t quite get that. I can log expenses, move money between funds, create fixed costs, funds and debts, and answer questions. See some examples here:') + `<br><button class="btn ghost sm" style="margin-top:8px" data-act="rEx">${L('Ver ejemplos', 'See examples')}</button>`);
 }
 function catSheet(i) {
   const it = pending.items[i];
@@ -2361,7 +2746,7 @@ function savePending() {
     applyFundEffect(t); S.tx.push(t); ids.push(t.id);
   }
   if (pending.mode === 'import') { S.imported = [...(S.imported || []), ...pending.items.map(x => x.bid).filter(Boolean), ...(pending.seen || [])].slice(-3000); S.weeks[weekKey(today())] = true; }
-  lastBatch = ids;
+  lastBatch = ids; BATCHT = Date.now();
   const tot = sum(its.map(x => toGBP(x.amount, x.cur)));
   const last = [...CHAT].reverse().find(m => m.card); if (last) { last.card = false; last.html = `<div class="rcard done">${icon('check')} Guardado: ${its.length} ${its.length === 1 ? 'gasto' : 'gastos'} · ${money(tot, 'GBP', true)}</div>`; }
   pending = null; save();
@@ -2401,7 +2786,7 @@ V.ramon = () => {
   return `<section class="view rview">
   <div class="rhero">${RAMON_SVG(116, true, ramonMood())}<div><h1 class="page-title" style="margin:0" data-noi18n>${ASSIST}</h1><p class="page-sub" style="margin:0">Tu asistente de gastos. Todo se procesa en tu móvil.</p></div></div>
   <div class="rchat" id="rChat">${CHAT.map(m => m.who === 'u' ? `<div class="bub me">${m.html}</div>` : `<div class="rmsg">${RAMON_HEAD(32)}<div class="bub ${m.card ? 'cardb' : ''}">${m.html}${m.chips ? `<div class="chips" style="margin-top:8px">${m.chips.map(([l, a]) => `<button class="chip" data-act="${a === 'pickCSV' ? 'rCSV' : 'rFocus'}">${esc(l)}</button>`).join('')}</div>` : ''}</div></div>`).join('')}</div>
-  <div class="chips rquick"><button class="chip" data-act="rCSV">${icon('receipt')} Subir extracto</button><button class="chip" data-act="rAsk" data-arg="¿Cuánto me queda?">¿Cuánto me queda?</button><button class="chip" data-act="rAsk" data-arg="¿Qué transfiero?">¿Qué transfiero?</button><button class="chip" data-act="rAsk" data-arg="ayuda">Ayuda</button></div>
+  <div class="chips rquick"><button class="chip" data-act="rCSV">${icon('receipt')} Subir extracto</button><button class="chip" data-act="rEx">💡 ${L('Qué puedo decir', 'What can I say')}</button><button class="chip" data-act="rAsk" data-arg="¿Cuánto me queda?">¿Cuánto me queda?</button><button class="chip" data-act="rAsk" data-arg="¿Qué transfiero?">¿Qué transfiero?</button><button class="chip" data-act="rAsk" data-arg="ayuda">Ayuda</button></div>
   <form class="rbar" id="rForm"><input class="inp" id="rIn" placeholder="Ej.: cena 45 el viernes" autocomplete="off" enterkeyhint="send"><button type="button" class="icon-btn" id="rMic" data-act="rMic" aria-label="Hablar">${icon('mic')}</button><button class="icon-btn send" aria-label="Enviar">${icon('send')}</button></form>
   <input type="file" id="rFile" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel" hidden multiple>
 </section>`;
@@ -2414,6 +2799,9 @@ function afterRamon(r) {
 }
 Object.assign(ACT, {
   rCSV: () => $('#rFile')?.click(),
+  rEx: () => examplesSheet(),
+  rYes: () => { runAct(); render(); },
+  rNo: () => { cancelAct(); render(); },
   rFocus: () => $('#rIn')?.focus(),
   rMic: () => startVoice(),
   rAsk: el => { handle(el.dataset.arg); render(); },
