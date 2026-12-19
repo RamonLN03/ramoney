@@ -13,7 +13,7 @@ const round2 = n => Math.round(n * 100) / 100;
 const sum = a => a.reduce((x, y) => x + (+y || 0), 0);
 const I18N = window.RMI18N || {lang:'es', L:(a) => a, t:x => x, set(){}, chosen:true};
 const EN = I18N.lang === 'en';
-const L = (es, en) => EN ? en : es;
+const L = (es, en) => EN ? en : es, TL = L;
 const LOC = EN ? 'en-GB' : 'de-DE';
 const NF0 = new Intl.NumberFormat(LOC, {maximumFractionDigits: 0});
 const NF2 = new Intl.NumberFormat(LOC, {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -78,7 +78,7 @@ const KEY = 'ramoney.v1';
 function blank() {
   return {
     v: 1,
-    settings: {ready:false, country:'uk', name:'', grossAnnual:0, payday:15, pensionPct:5, prevTaxable:0, firstPay:'', firstExtraDays:0, alpha:0.4, efTarget:6000, growth:6, autoB:true, extraTo:'ahorro', finnhub:''},
+    settings: {ready:false, country:'uk', name:'', grossAnnual:0, payday:15, pensionPct:5, prevTaxable:0, firstPay:'', firstExtraDays:0, pagas:12, kids:0, kids3:0, irpfPct:'', alpha:0.4, efTarget:6000, growth:6, autoB:true, extraTo:'ahorro', finnhub:''},
     accounts: [
       {id:'monzo', name:'Monzo', cur:'GBP', role:'Ahorro y gastos fijos'},
       {id:'revolut', name:'Revolut', cur:'GBP', role:'Gasto del día a día'},
@@ -189,7 +189,7 @@ const taxMonthOf = key => ((+key.split('-')[1] - 4 + 12) % 12) + 1;
 const keyForTM = (ty, k) => { const m = ((k - 1 + 3) % 12) + 1; return `${m >= 4 ? ty : ty + 1}-${pad(m)}`; };
 const grossFor = key => { const s = S.settings, fp = s.firstPay, a = +s.grossAnnual || 0; if (fp && key < fp) return 0; return a / 12 + (fp && key === fp ? a / 365 * (+s.firstExtraDays || 0) : 0); };
 const pensionFor = g => g <= 0 ? 0 : (+S.settings.pensionPct || 0) / 100 * Math.max(0, Math.min(g, TAX.qeU/12) - TAX.qeL/12);
-function payslip(key) { if (S.settings.payMode === 'net') { const n = toGBP(+S.settings.netMonthly || 0, S.settings.payCur || 'GBP'); return {gross:n, pension:0, tax:0, ni:0, net:n, actual:false}; } const a = S.payslips?.[key]; if (a && a.gross != null && a.net != null) return {gross:+a.gross, pension:+a.pension || 0, tax:+a.tax || 0, ni:+a.ni || 0, net:+a.net, actual:true}; return payslipBasis(key, S.settings.taxBasis || 'cumulative'); }
+function payslip(key) { if (S.settings.payMode === 'net') { const n = toGBP(+S.settings.netMonthly || 0, S.settings.payCur || 'GBP'); return {gross:n, pension:0, tax:0, ni:0, net:n, actual:false}; } const a = S.payslips?.[key]; if (a && a.gross != null && a.net != null) return {gross:+a.gross, pension:+a.pension || 0, tax:+a.tax || 0, ni:+a.ni || 0, net:+a.net, actual:true}; if (S.settings.payMode === 'es') return esPayslip(key); return payslipBasis(key, S.settings.taxBasis || 'cumulative'); }
 function payslipBasis(key, basis, ov) {
   const ty = taxYearOf(key), tm = taxMonthOf(key);
   const fp = S.settings.firstPay;
@@ -216,7 +216,37 @@ function refundInfo() {
   const amount = Math.max(0, round2(m1 - cum));
   return {amount, key:S.settings.refundKey || `${ty + 1}-07`, ty};
 }
-const steadyNet = () => payslip(addKey(S.settings.firstPay || curKey(), 30)).net;
+/* ---------- Nómina España (IRPF + Seguridad Social, 2026) ---------- */
+const ES = {ss:.065, ssMax:5101.20, gastos:2000, minP:5550, esc:[[12450,.19],[20200,.24],[35200,.30],[60000,.37],[300000,.45],[Infinity,.47]]};
+const esEscala = b => { let t = 0, lo = 0; for (const [hi, r] of ES.esc) { if (b <= lo) break; t += (Math.min(b, hi) - lo) * r; lo = hi; } return t; };
+const esRed = r => r <= 14852 ? 7302 : r <= 17673.52 ? 7302 - 1.75 * (r - 14852) : r <= 19747.5 ? 2364.34 - 1.14 * (r - 17673.52) : 0;
+function esTipo(G, kids = 0, kids3 = 0) {
+  G = +G || 0; kids = Math.max(0, Math.round(+kids || 0)); kids3 = Math.min(kids, Math.max(0, Math.round(+kids3 || 0)));
+  if (G <= 0) return 0;
+  const ssA = 12 * ES.ss * Math.min(G / 12, ES.ssMax), rn = Math.max(0, G - ssA);
+  const base = Math.max(0, rn - ES.gastos - esRed(rn));
+  const dm = [2400, 2700, 4000, 4500], desc = Array.from({length:kids}, (_, i) => dm[Math.min(i, 3)]).reduce((a, b) => a + b, 0) + 2800 * kids3;
+  const minimo = ES.minP + desc * .5;
+  let cuota = Math.max(0, esEscala(base) - esEscala(Math.min(minimo, base)));
+  const umbral = kids >= 2 ? 16867 : kids === 1 ? 16342 : 15876;
+  if (G <= umbral) return 0;
+  if (G <= 35200) cuota = Math.min(cuota, (G - umbral) * .43);
+  return Math.round(cuota / G * 10000) / 100;
+}
+const esIrpf = () => { const s = S.settings; return s.irpfPct !== '' && s.irpfPct != null && !isNaN(+s.irpfPct) && String(s.irpfPct).trim() !== '' ? +s.irpfPct : esTipo(s.grossAnnual, s.kids, s.kids3); };
+function esPay(G, pagas, tipo, month) {
+  G = +G || 0; pagas = +pagas === 14 ? 14 : 12;
+  const paga = G / pagas, extra = pagas === 14 && (month === 6 || month === 12);
+  const gross = extra ? paga * 2 : paga, ss = ES.ss * Math.min(G / 12, ES.ssMax), irpf = gross * tipo / 100;
+  return {gross, pension:0, tax:irpf, ni:ss, net:gross - ss - irpf, extra};
+}
+function esPayslip(key) {
+  const s = S.settings, fp = s.firstPay; if (fp && key < fp) return {gross:0, pension:0, tax:0, ni:0, net:0};
+  return esPay(s.grossAnnual, s.pagas, esIrpf(), +key.split('-')[1]);
+}
+const esNormalNet = () => esPay(S.settings.grossAnnual, S.settings.pagas, esIrpf(), 3).net;
+function esGrossFromNet(net, pagas = 12) { let lo = 0, hi = 400000; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (esPay(m, pagas, esTipo(m), 3).net < net) lo = m; else hi = m; } return Math.round(hi / 100) * 100; }
+const steadyNet = () => S.settings.payMode === 'es' ? esNormalNet() : payslip(addKey(S.settings.firstPay || curKey(), 30)).net;
 const incomeFor = key => S.cycles[key]?.income ?? payslip(key).net;
 
 /* ---------- Cálculos del plan ---------- */
@@ -351,7 +381,7 @@ function insights() {
   if (!preStart() && pr.frac > .35 && under > 40) L.push({tone:'good', icon:'check', title:`Vas ${money(under)} por debajo de lo previsto`, body:`Si sigues así, al cerrar el mes podrás mandar ese extra a ${fund(S.settings.extraTo)?.name || 'Ahorro'}. El sistema lo propondrá automáticamente.`});
   // Ingreso extra de los primeros meses
   const pk = planKey(), ps = payslip(pk), sn = steadyNet();
-  if (ps && ps.net - sn > 60) L.push({tone:'good', icon:'invest', title:`${pk === key ? 'Este mes' : 'Los primeros meses'} cobras unos ${money(ps.net - sn)} más de lo normal`, body:(S.settings.taxBasis === 'month1' ? 'Es por el día extra de noviembre.' : 'Es por cómo funciona el PAYE acumulado en tu primer año fiscal.') + ' No subas tu nivel de gasto: el extra va a Ahorro por defecto.'});
+  if (ps && ps.net - sn > 60) L.push({tone:'good', icon:'invest', title:S.settings.payMode === 'es' ? TL(`Este mes cobras ${money(ps.net - sn)} de paga extra`, `This month you get ${money(ps.net - sn)} extra pay`) : `${pk === key ? 'Este mes' : 'Los primeros meses'} cobras unos ${money(ps.net - sn)} más de lo normal`, body:(S.settings.payMode === 'es' ? TL('Es tu paga extra.', 'It\'s your extra payment (paga extra).') : S.settings.taxBasis === 'month1' ? 'Es por el día extra de noviembre.' : 'Es por cómo funciona el PAYE acumulado en tu primer año fiscal.') + ' ' + TL(`No subas tu nivel de gasto: el extra va a ${fund(S.settings.extraTo)?.name || 'Ahorro'} por defecto.`, `Don't raise your spending: the extra goes to ${fund(S.settings.extraTo)?.name || 'Savings'} by default.`)});
   // Sin asignar
   const un = unassigned(pk);
   if (un > 25 && !(ps && ps.net - sn > 60)) L.push({tone:'info', icon:'bulb', title:`${money(un)} sin asignar cada mes`, body:`Tu plan no reparte todo el sueldo. Lo no asignado se suma a ${fund(S.settings.extraTo)?.name || 'Ahorro'} automáticamente.`});
@@ -364,7 +394,7 @@ function insights() {
   const ah = fund('ahorro'), ef = +S.settings.efTarget || 0;
   if (ah && ef > 0) {
     const tot = fundGBP(ah) + (fund('eur') ? fundGBP(fund('eur')) : 0);
-    if (tot >= ef) L.push({tone:'good', icon:'save', title:'Colchón de emergencia completo', body:'Es momento de pasar al plan B: más dinero a Inversión, dentro de un Stocks and Shares ISA para no pagar impuestos por las ganancias.', go:'fondos', actLabel:'Ver plan B'});
+    if (tot >= ef) L.push({tone:'good', icon:'save', title:'Colchón de emergencia completo', body:ESP() ? TL('Es momento de pasar al plan B: más dinero a Inversión, mejor en fondos indexados, que puedes traspasar sin pagar impuestos.', 'Time to move to plan B: more money to Investing, ideally in index funds, which you can switch without paying tax.') : 'Es momento de pasar al plan B: más dinero a Inversión, dentro de un Stocks and Shares ISA para no pagar impuestos por las ganancias.', go:'fondos', actLabel:'Ver plan B'});
     else { const fc = forecast(36); if (fc.efMonth) L.push({tone:'info', icon:'save', title:`Colchón completo en ${keyLabel(fc.efMonth)}`, body:`Llevas ${money(tot)} de ${money(ef)}. Al ritmo actual lo completas en ${dayDiff(today(), cycleRange(fc.efMonth)[0]) > 0 ? Math.max(1, Math.round(dayDiff(today(), cycleRange(fc.efMonth)[1]) / 30.4)) : 1} meses.`}); }
   }
   // Libra/euro
@@ -594,7 +624,7 @@ V.fondos = () => {
   const ef = +S.settings.efTarget || 0, efNow = fundGBP(fund('ahorro') || {balance:0, cur:'GBP'}) + (fund('eur') ? fundGBP(fund('eur')) : 0);
   const last = fc.total[fc.total.length - 1] || 0;
   return `<section class="view">
-  <div><h1 class="page-title">Fondos</h1><p class="page-sub">Cada libra con un trabajo. Total ahorrado: <b class="num" style="color:var(--ink)">${money(total)}</b></p></div>
+  <div><h1 class="page-title">Fondos</h1><p class="page-sub">${ESP() ? L('Cada euro con un trabajo. Total ahorrado: ', 'Every euro has a job. Total saved: ') : 'Cada libra con un trabajo. Total ahorrado: '}<b class="num" style="color:var(--ink)">${money(total)}</b></p></div>
   <div class="card list" style="padding-block:4px">${S.funds.map(f => `<button class="item" data-act="editFund" data-arg="${f.id}">${swatch(f)}<div class="grow"><div class="t">${esc(f.name)}</div><div class="s">${MP(key).funds?.[f.id] != null ? `<b style="color:var(--warn)">${money(+MP(key).funds[f.id], f.cur)} este mes</b> (normal ${money(f.alloc, f.cur)})` : f.alloc ? `+${money(f.alloc, f.cur)} al mes` : 'Sin aportación fija'} · ${esc(accName(f.account))}</div>${f.target > 0 ? `<div class="mini-bar" style="margin-top:6px"><i style="width:${clamp(f.balance / f.target * 100, 0, 100)}%;background:${f.color}"></i></div>` : ''}</div><div style="text-align:right"><div class="v num">${money(f.balance, f.cur)}</div>${f.target > 0 ? `<div class="xs mute num">de ${money(f.target, f.cur)}</div>` : ''}</div></button>`).join('')}</div>
   <div class="btns"><button class="btn ghost" data-act="transfer">${icon('swap')} Mover dinero</button><button class="btn ghost" data-act="editFund" data-arg="">Nuevo fondo</button></div>
   ${debtsCard()}
@@ -695,7 +725,14 @@ V.ajustes = () => {
   ${s.payMode === 'net' ? `<div class="card" style="display:grid;gap:12px"><div class="b">${L('Lo que cobras', 'What you earn')}</div>
     <div class="grid2"><label class="f">${L('Neto al mes', 'Net per month')}<input class="inp num" inputmode="decimal" data-set="netMonthly" value="${esc(s.netMonthly)}"></label><label class="f">${L('Moneda', 'Currency')}<select class="inp" data-set="payCur"><option value="GBP" ${s.payCur !== 'EUR' ? 'selected' : ''}>£</option><option value="EUR" ${s.payCur === 'EUR' ? 'selected' : ''}>€</option></select></label></div>
     <label class="f">${L('Día de cobro', 'Payday')}<input class="inp num" inputmode="numeric" data-set="payday" value="${esc(s.payday)}"></label></div>` : ''}
-${ESP() ? `<div class="card" style="display:grid;gap:12px"><div class="b">${L('Tú', 'You')}</div><label class="f">${L('Nombre', 'Name')}<input class="inp" data-set="name" value="${esc(s.name)}"></label></div>` : `  <div class="card" style="display:grid;gap:12px">
+${ESP() ? `<div class="card" style="display:grid;gap:12px"><div class="b">${L('Tú y tu nómina', 'You and your pay')}</div><label class="f">${L('Nombre', 'Name')}<input class="inp" data-set="name" value="${esc(s.name)}"></label>
+    <div class="f">${L('¿Cómo pones tu sueldo?', 'How do you enter your salary?')}<div class="seg"><button class="${s.payMode === 'es' ? 'on' : ''}" data-act="setPayES" data-arg="es">${L('Bruto anual', 'Gross yearly')}</button><button class="${s.payMode !== 'es' ? 'on' : ''}" data-act="setPayES" data-arg="net">${L('Neto al mes', 'Net per month')}</button></div></div>
+    ${s.payMode === 'es' ? `<div class="grid2"><label class="f">${L('Sueldo bruto anual (€)', 'Gross yearly salary (€)')}<input class="inp num" inputmode="decimal" data-set="grossAnnual" value="${esc(s.grossAnnual)}"></label><label class="f">${L('Día de cobro', 'Payday')}<input class="inp num" inputmode="numeric" data-set="payday" value="${esc(s.payday)}"></label></div>
+    <label class="f">${L('Pagas al año', 'Payments per year')}<select class="inp" data-set="pagas"><option value="12" ${+s.pagas !== 14 ? 'selected' : ''}>${L('12 (extras prorrateadas)', '12 (extras spread monthly)')}</option><option value="14" ${+s.pagas === 14 ? 'selected' : ''}>${L('14 (extra en junio y diciembre)', '14 (extra in June and December)')}</option></select></label>
+    <div class="grid2"><label class="f">${L('Hijos', 'Children')}<input class="inp num" inputmode="numeric" data-set="kids" value="${esc(s.kids || 0)}"></label><label class="f">${L('De ellos, menores de 3', 'Of them, under 3')}<input class="inp num" inputmode="numeric" data-set="kids3" value="${esc(s.kids3 || 0)}"></label></div>
+    <label class="f">${L('Retención IRPF de tu nómina (%)', 'Income tax withheld on your payslip (%)')}<input class="inp num" inputmode="decimal" data-set="irpfPct" value="${esc(s.irpfPct ?? '')}" placeholder="${L('Auto', 'Auto')}: ${NF2.format(esTipo(s.grossAnnual, s.kids, s.kids3))} %"></label>
+    <div class="scroll"><table class="t"><thead><tr><th>${L('Cobro', 'Payday')}</th><th>${L('Bruto', 'Gross')}</th><th>${L('Seg. Social', 'Social Security')}</th><th>IRPF</th><th>${L('Neto', 'Net')}</th></tr></thead><tbody>${months.map(k => { const p = payslip(k), c = S.cycles[k]; return `<tr><td>${MES[+k.split('-')[1] - 1]} ${k.slice(2, 4)}</td><td>${money(p.gross)}</td><td>${money(p.ni)}</td><td>${money(p.tax)}</td><td class="b">${c?.income != null ? money(c.income) + ' ✓' : money(p.net)}${p.actual ? ' *' : ''}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="xs mute">${L(`Estimación con el cálculo de retenciones de la Agencia Tributaria 2026 (contrato indefinido, sin otros pagadores) y Seguridad Social del trabajador del 6,50 %. Si tu nómina pone otro % de IRPF, escríbelo arriba. Tu nómina real manda: confírmala cada mes en Revisión.`, `Estimate using the Spanish Tax Agency 2026 withholding method (permanent contract, single employer) and 6.50% employee Social Security. If your payslip shows a different IRPF %, enter it above. Your real payslip wins: confirm it every month in Review.`)}</p>` : ''}</div>` : `  <div class="card" style="display:grid;gap:12px">
     <div class="b">Tú y tu nómina</div>
     <label class="f">Nombre<input class="inp" data-set="name" value="${esc(s.name)}"></label>
     <div class="grid2"><label class="f">Sueldo bruto anual (£)<input class="inp num" inputmode="decimal" data-set="grossAnnual" value="${esc(s.grossAnnual)}"></label><label class="f">Día de cobro<input class="inp num" inputmode="numeric" data-set="payday" value="${esc(s.payday)}"></label></div>
@@ -727,7 +764,7 @@ ${ESP() ? `<div class="card" style="display:grid;gap:12px"><div class="b">${L('T
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 2.8 · ${L('hecho para ti', 'made for you')}</p>
+  <p class="xs mute" style="text-align:center">RaMoney 2.9 · ${L('hecho para ti', 'made for you')}</p>
 </section>`;
 };
 
@@ -767,8 +804,8 @@ function after(r) {
   }
   if (r === 'ajustes') {
     $$('[data-set]').forEach(i => i.onchange = () => {
-      const k = i.dataset.set, num = ['grossAnnual','payday','pensionPct','prevTaxable','firstExtraDays','efTarget','growth','alpha','netMonthly'].includes(k);
-      S.settings[k] = num ? parseNum(i.value) : k === 'refundReceived' ? !!i.value : i.value.trim();
+      const k = i.dataset.set, num = ['grossAnnual','payday','pensionPct','prevTaxable','firstExtraDays','efTarget','growth','alpha','netMonthly','pagas','kids','kids3'].includes(k);
+      S.settings[k] = num ? parseNum(i.value) : k === 'irpfPct' ? (i.value.trim() === '' ? '' : parseNum(i.value)) : k === 'refundReceived' ? !!i.value : i.value.trim();
       save(); toast('Guardado'); if (k !== 'name' && k !== 'finnhub') render();
     });
   }
@@ -1388,7 +1425,8 @@ function extraInsights(L) {
 }
 
 /* ---------- Simulador ¿y si…? ---------- */
-const bonusKeep = () => !NEWU() || (+S.settings.grossAnnual || 0) > TAX.basic + TAX.pa ? .53 : .72;
+const esAnnualNet = G => G - 12 * ES.ss * Math.min(G / 12, ES.ssMax) - G * esTipo(G, S.settings.kids, S.settings.kids3) / 100;
+const bonusKeep = () => ESP() ? (() => { const G = +S.settings.grossAnnual || 0; return G > 0 ? Math.max(.4, Math.min(.85, (esAnnualNet(G + 3000) - esAnnualNet(G)) / 3000)) : .75; })() : !NEWU() || (+S.settings.grossAnnual || 0) > TAX.basic + TAX.pa ? .53 : .72;
 const SIM = {rent:null, gross:null, bonus:0, bonusKey:'', leisureW:null, plan:'A', H:24};
 function simForecast(ov) {
   const keep = S; S = JSON.parse(JSON.stringify(keep));
@@ -1428,7 +1466,7 @@ V.simulador = () => {
     <div class="grid2"><label class="f">Bonus bruto (£)<input class="inp num" inputmode="decimal" value="${SIM.bonus || ''}" placeholder="5000" data-sim="bonus"></label><label class="f">Mes del bonus<select class="inp" data-sim="bonusKey">${opts.map(k => `<option value="${k}" ${k === SIM.bonusKey ? 'selected' : ''}>${keyLabel(k)}</option>`).join('')}</select></label></div>
     <div class="f" style="display:grid;gap:6px"><span>Reparto</span><div class="seg"><button class="${SIM.plan === 'A' ? 'on' : ''}" data-act="simPlan" data-arg="A">Plan actual</button><button class="${SIM.plan === 'B' ? 'on' : ''}" data-act="simPlan" data-arg="B">Plan B desde ya</button></div></div>
     <button class="btn ghost" data-act="simReset">Volver a mis datos</button>
-    ${!NEWU() ? '<p class="xs mute">El bonus se calcula con un 47 % de impuestos y NI, porque con tu sueldo cae en el tramo del 40 %.</p>' : `<p class="xs mute">${bonusKeep() < .6 ? L('El bonus se calcula con un 47 % de impuestos, NI y pensión, porque con tu sueldo cae en el tramo del 40 %.', 'The bonus is calculated with 47 % tax, NI and pension, because with your salary it falls in the 40 % band.') : L('El bonus se calcula con un 28 % de impuestos y NI (tramo básico del 20 %).', 'The bonus is calculated with 28 % tax and NI (20 % basic band).')}</p>`}
+    ${ESP() ? `<p class="xs mute">${L(`El bonus se calcula con lo que te quedaría tras IRPF y Seguridad Social: te llevas un ${Math.round(bonusKeep() * 100)} %.`, `The bonus is calculated with what you'd keep after IRPF and Social Security: you keep ${Math.round(bonusKeep() * 100)} %.`)}</p>` : !NEWU() ? '<p class="xs mute">El bonus se calcula con un 47 % de impuestos y NI, porque con tu sueldo cae en el tramo del 40 %.</p>' : `<p class="xs mute">${bonusKeep() < .6 ? L('El bonus se calcula con un 47 % de impuestos, NI y pensión, porque con tu sueldo cae en el tramo del 40 %.', 'The bonus is calculated with 47 % tax, NI and pension, because with your salary it falls in the 40 % band.') : L('El bonus se calcula con un 28 % de impuestos y NI (tramo básico del 20 %).', 'The bonus is calculated with 28 % tax and NI (20 % basic band).')}</p>`}
   </div>
 </section>`;
 };
@@ -1634,8 +1672,9 @@ function paperPosSheet(sym) {
 /* ---------- Menú Más ---------- */
 function moreSheet() {
   const G = [
-    ['Herramientas', [['ramon', 'sub', 'Ramón', 'Tu asistente de gastos'], ['tickets', 'receipt', 'Tickets y garantías', 'Foto, gasto automático y plazos'], ['simulador', 'sim', 'Simulador', '¿Y si cambia el alquiler o llega el bonus?'], ['viajes', 'travel', 'Viajes', 'Vuelos a España y cuándo comprar'], ['practica', 'invest', 'Bolsa de práctica', 'Invierte RaPoints a precios reales']]],
-    ['Tu dinero', [['cuentas', 'swap', 'Dónde está mi dinero', 'Cada cuenta y cada bote'], ['patrimonio', 'save', 'Patrimonio', 'Libras y euros en una cifra'], ['resumen', 'cal', 'Resumen anual', 'Tu año en números'], ['intereses', 'bulb', 'Intereses', 'Compara tu cuenta de ahorro'], ['pension', 'buffer', 'Pensión', 'Aportaciones y proyección']]],
+    ['Herramientas', [['ramon', 'sub', 'Ramón', 'Tu asistente de gastos'], ['tickets', 'receipt', 'Tickets y garantías', 'Foto, gasto automático y plazos'], ['simulador', 'sim', 'Simulador', '¿Y si cambia el alquiler o llega el bonus?'], ['viajes', 'travel', 'Viajes', ESP() ? L('Tus escapadas y cuándo comprar', 'Your trips and when to book') : 'Vuelos a España y cuándo comprar'], ['practica', 'invest', 'Bolsa de práctica', 'Invierte RaPoints a precios reales']]],
+    ['Tu dinero', [['cuentas', 'swap', 'Dónde está mi dinero', 'Cada cuenta y cada bote'], ['patrimonio', 'save', 'Patrimonio', ESP() ? L('Todo tu dinero en una cifra', 'All your money in one number') : 'Libras y euros en una cifra'], ['resumen', 'cal', 'Resumen anual', 'Tu año en números'], ['intereses', 'bulb', 'Intereses', 'Compara tu cuenta de ahorro'], ...(ESP() ? [] : [['pension', 'buffer', 'Pensión', 'Aportaciones y proyección']])]],
+    ESP() ? [L('España', 'Spain'), [['nomina', 'check', L('Comprobar nómina', 'Check payslip'), L('IRPF y Seguridad Social', 'IRPF and Social Security')], ['invertir', 'invest', L('Invertir en España', 'Investing in Spain'), L('Fondos indexados y planes de pensiones', 'Index funds and pension plans')]]] :
     ['Reino Unido', [['nomina', 'check', 'Comprobar nómina', 'Código fiscal e impuestos'], ['isa', 'invest', 'ISA', 'Tu límite de 20.000 £'], ['credito', 'sub', 'Historial de crédito', 'Pasos para construirlo']]],
     ['App', [['avisos', 'cal', 'Notificaciones', 'Domingo, cierre y cobro'], ['seguridad', 'lock', 'Bloqueo', 'Huella o PIN'], ['copia', 'save', 'Copia cifrada', 'Guárdala en Google Drive'], ['ajustes', 'gear', 'Ajustes', 'Nómina, plan y datos']]],
   ];
@@ -1715,6 +1754,7 @@ function taxCodeInfo(code) {
 }
 let slipKey = null;
 V.nomina = () => {
+  if (ESP()) return esNominaView();
   const key = slipKey || planKey(), e = payslipBasis(key, S.settings.taxBasis || 'cumulative'), saved = S.payslips?.[key] || {};
   const opts = Array.from({length: 6}, (_, i) => addKey(planKey(), i - 3)).filter(k => !S.settings.firstPay || k >= S.settings.firstPay);
   return `<section class="view">
@@ -1731,6 +1771,7 @@ V.nomina = () => {
 </section>`;
 };
 function slipResult(key, s) {
+  if (ESP()) return esSlipResult(key, s);
   const noPen = s.pension == null || +s.pension === 0;
   const e = payslipBasis(key, S.settings.taxBasis || 'cumulative', {gross:s.gross, pension:noPen ? 0 : s.pension}), rows = [['Bruto', 'gross'], ['Impuesto', 'tax'], ['National Insurance', 'ni'], ['Pensión', 'pension'], ['Neto', 'net']];
   const ci = taxCodeInfo(s.code);
@@ -1747,6 +1788,62 @@ function slipResult(key, s) {
   ${/^1257L$/.test(String(s.code || '').replace(/\s/g, '')) && S.settings.taxBasis === 'month1' ? `<button class="btn" data-act="setCum">Ajustar la app a cálculo acumulado</button>` : ''}
   ${s.net && S.cycles[key]?.income == null ? `<button class="btn ghost" data-act="slipUse" data-arg="${key}">Usar ${money(+s.net, 'GBP', true)} como cobro de ${keyLabel(key)}</button>` : ''}`;
 }
+
+/* ---------- España: comprobar nómina e invertir ---------- */
+const esBase = G => { const ssA = 12 * ES.ss * Math.min(G / 12, ES.ssMax), rn = Math.max(0, G - ssA); return Math.max(0, rn - ES.gastos - esRed(rn)); };
+const esMarg = G => { const b = esBase(+G || 0); return (ES.esc.find(([hi]) => b <= hi) || ES.esc[ES.esc.length - 1])[1]; };
+function esExpected(key, gross) {
+  const s = S.settings, G = s.payMode === 'es' && +s.grossAnnual > 0 ? +s.grossAnnual : gross * (+s.pagas === 14 ? 14 : 12);
+  const tipo = s.payMode === 'es' ? esIrpf() : esTipo(G, s.kids, s.kids3), m = +key.split('-')[1];
+  const extra = +s.pagas === 14 && (m === 6 || m === 12);
+  const ss = ES.ss * Math.min(G / 12, ES.ssMax) * (extra && s.payMode !== 'es' ? .5 : 1);
+  return {gross, ni:ss, tax:gross * tipo / 100, net:gross - ss - gross * tipo / 100, tipo};
+}
+function esNominaView() {
+  const key = slipKey || planKey(), saved = S.payslips?.[key] || {}, e = payslip(key);
+  const opts = Array.from({length: 6}, (_, i) => addKey(planKey(), i - 3));
+  return `<section class="view">
+  <div><h1 class="page-title">${L('Comprobar nómina', 'Check your payslip')}</h1><p class="page-sub">${L('Copia las cifras de tu nómina y te digo si la retención de IRPF y la Seguridad Social cuadran.', 'Copy the figures from your payslip and I\'ll tell you if the IRPF withholding and Social Security add up.')}</p></div>
+  <div class="card" style="display:grid;gap:12px">
+    <label class="f">${L('Nómina de', 'Payslip for')}<select class="inp" id="slK">${opts.map(k => `<option value="${k}" ${k === key ? 'selected' : ''}>${keyLabel(k)}${S.payslips?.[k] ? ' ✓' : ''}</option>`).join('')}</select></label>
+    <div class="grid2"><label class="f">${L('Total devengado (bruto)', 'Total earned (gross)')}<input class="inp num" inputmode="decimal" data-sl="gross" value="${esc(saved.gross ?? '')}" placeholder="${round2(e.gross)}"></label><label class="f">${L('Retención IRPF (€)', 'IRPF withheld (€)')}<input class="inp num" inputmode="decimal" data-sl="tax" value="${esc(saved.tax ?? '')}" placeholder="${round2(e.tax)}"></label></div>
+    <div class="grid2"><label class="f">${L('Seguridad Social (tu parte)', 'Social Security (your part)')}<input class="inp num" inputmode="decimal" data-sl="ni" value="${esc(saved.ni ?? '')}" placeholder="${round2(e.ni)}"></label><label class="f">${L('Líquido a percibir (neto)', 'Net pay')}<input class="inp num" inputmode="decimal" data-sl="net" value="${esc(saved.net ?? '')}" placeholder="${round2(e.net)}"></label></div>
+    <button class="btn" data-act="checkSlip">${L('Comprobar', 'Check')}</button>
+  </div>
+  <div id="slRes" style="display:grid;gap:10px">${saved.gross != null ? slipResult(key, saved) : ''}</div>
+  <p class="xs mute">${L('La Seguridad Social del trabajador es un 6,50 % (contingencias comunes 4,70 %, desempleo 1,55 %, formación 0,10 % y MEI 0,15 %). El IRPF esperado usa el cálculo de retenciones de la Agencia Tributaria 2026. Diferencias de pocos céntimos son redondeos.', 'Employee Social Security is 6.50% (common contingencies 4.70%, unemployment 1.55%, training 0.10% and MEI 0.15%). Expected IRPF uses the Spanish Tax Agency 2026 withholding method. A few cents of difference is rounding.')}</p>
+</section>`;
+}
+function esSlipResult(key, s) {
+  const g = +s.gross || 0, e = esExpected(key, g);
+  const rows = [[L('Bruto', 'Gross'), 'gross'], ['IRPF', 'tax'], [L('Seguridad Social', 'Social Security'), 'ni'], [L('Neto', 'Net'), 'net']];
+  const diffs = rows.map(([l, k]) => ({l, k, has:s[k] != null && s[k] !== '', real:+s[k] || 0, exp:e[k], d:(+s[k] || 0) - e[k]}));
+  const realPct = g > 0 && s.tax != null ? s.tax / g * 100 : null, dPct = realPct == null ? 0 : realPct - e.tipo;
+  const yr = g * (+S.settings.pagas === 14 ? 14 : 12) * dPct / 100;
+  const ssD = diffs.find(x => x.k === 'ni');
+  let ins;
+  if (realPct == null) ins = {tone:'info', icon:'bulb', title:L('Añade la retención de IRPF', 'Add the IRPF withheld'), body:L('Así te digo si te retienen lo que toca.', 'Then I can tell you if they withhold the right amount.')};
+  else if (dPct < -1.5) ins = {tone:'warn', icon:'alert', title:L(`Te retienen un ${NF2.format(realPct)} % y te tocaría un ${NF2.format(e.tipo)} %`, `They withhold ${NF2.format(realPct)}% and you'd expect ${NF2.format(e.tipo)}%`), body:L(`Cobras más ahora, pero en la Renta podrías tener que pagar unos ${money(-yr)}. Si no quieres sustos, pide a RR. HH. que te suban la retención (modelo 145) o guarda esa diferencia en Ahorro.`, `You get more now, but you might have to pay about ${money(-yr)} in your tax return. To avoid surprises, ask HR to raise your withholding (form 145) or keep that difference in Savings.`)};
+  else if (dPct > 1.5) ins = {tone:'good', icon:'check', title:L(`Te retienen un ${NF2.format(realPct)} %, más de lo esperado (${NF2.format(e.tipo)} %)`, `They withhold ${NF2.format(realPct)}%, more than expected (${NF2.format(e.tipo)}%)`), body:L(`No pierdes ese dinero: lo normal es que Hacienda te devuelva unos ${money(yr)} en la Renta. Puede deberse a que pediste más retención, a un contrato temporal (mínimo 2 %) o a que la empresa no tiene tus datos familiares (modelo 145).`, `You don't lose it: you'd normally get about ${money(yr)} back in your tax return. It may be because you asked for more withholding, a temporary contract (2% minimum) or because your employer doesn't have your family details (form 145).`)};
+  else ins = {tone:'good', icon:'check', title:L(`Tu retención de IRPF (${NF2.format(realPct)} %) cuadra`, `Your IRPF withholding (${NF2.format(realPct)}%) adds up`), body:L('Está en línea con lo que calcula la Agencia Tributaria para tu sueldo.', 'It\'s in line with what the Tax Agency works out for your salary.')};
+  return `${insightHTML(ins)}
+  <div class="card scroll"><table class="t"><thead><tr><th></th><th>${L('Tu nómina', 'Your payslip')}</th><th>${L('Esperado', 'Expected')}</th><th>${L('Diferencia', 'Difference')}</th></tr></thead><tbody>${diffs.map(x => `<tr><td>${x.l}</td><td>${x.has ? money(x.real, 'GBP', true) : '—'}</td><td>${money(x.exp, 'GBP', true)}</td><td class="${!x.has || Math.abs(x.d) <= 3 ? 'mute' : (x.k === 'net' || x.k === 'gross' ? (x.d < 0 ? 'neg' : 'pos') : (x.d > 0 ? 'neg' : 'pos'))} b">${!x.has ? '' : Math.abs(x.d) <= 3 ? '✓' : (x.d > 0 ? '+' : '') + money(x.d, 'GBP', true)}</td></tr>`).join('')}</tbody></table></div>
+  ${ssD.has && Math.abs(ssD.d) > 3 ? insightHTML({tone:'info', icon:'bulb', title:L('La Seguridad Social no coincide', 'Social Security doesn\'t match'), body:L('Suele ser por horas extra, pluses o por cómo se prorratean las pagas extra en la base de cotización. Si la diferencia se repite, pregunta a RR. HH.', 'It\'s usually overtime, bonuses or how extra payments are spread in the contribution base. If it keeps happening, ask HR.')}) : ''}
+  ${s.net && S.cycles[key]?.income == null ? `<button class="btn ghost" data-act="slipUse" data-arg="${key}">${L(`Usar ${money(+s.net, 'GBP', true)} como cobro de ${keyLabel(key)}`, `Use ${money(+s.net, 'GBP', true)} as ${keyLabel(key)} pay`)}</button>` : ''}`;
+}
+V.invertir = () => {
+  const G = S.settings.payMode === 'es' ? +S.settings.grossAnnual || 0 : (+S.settings.netMonthly || 0) * 12 * 1.3;
+  const mg = esMarg(G), inv = S.funds.find(f => f.kind === 'invest');
+  const box = (t, b) => `<div class="card" style="display:grid;gap:8px"><div class="b">${t}</div>${b}</div>`, p = x => `<p class="small mute">${x}</p>`;
+  return `<section class="view">
+  <div><h1 class="page-title">${L('Invertir en España', 'Investing in Spain')}</h1><p class="page-sub">${L('Lo básico para que tu fondo Inversión trabaje y pagues los menos impuestos posibles.', 'The basics so your Investing fund works and you pay as little tax as possible.')}</p></div>
+  ${box(L('1. Primero, el colchón', '1. Emergency fund first'), p(L(`Antes de invertir, ten de 3 a 6 meses de gastos en una cuenta remunerada (mira «Intereses»). ${inv?.alloc ? `Ahora apartas ${money(inv.alloc)} al mes para invertir.` : ''}`, `Before investing, keep 3 to 6 months of costs in an interest-paying account (see "Interest"). ${inv?.alloc ? `You're setting aside ${money(inv.alloc)} a month to invest.` : ''}`)))}
+  ${box(L('2. Fondos indexados', '2. Index funds'), p(L('Compran todo el mercado (por ejemplo, el MSCI World o el S&P 500) con comisiones muy bajas. Su gran ventaja en España: puedes <b>traspasar</b> de un fondo a otro sin pagar impuestos hasta que vendas. Los ETF no tienen esta ventaja.', 'They buy the whole market (for example the MSCI World or the S&P 500) with very low fees. Their big advantage in Spain: you can <b>switch</b> from one fund to another without paying tax until you sell. ETFs don\'t have this advantage.')) + p(L('Dónde: MyInvestor, Indexa Capital (gestión automática), Openbank, Renta 4 o Finizens. Busca comisiones totales por debajo del 0,5 % al año y aporta lo mismo cada mes, sin mirar el momento.', 'Where: MyInvestor, Indexa Capital (robo-advisor), Openbank, Renta 4 or Finizens. Look for total fees under 0.5% a year and invest the same amount every month, without timing the market.')))}
+  ${box(L('3. Plan de pensiones', '3. Pension plan'), p(L(`Lo que aportas (hasta 1.500 € al año, más lo que ponga tu empresa en un plan de empleo, hasta 10.000 € en total) se resta de tu base del IRPF. Con tu sueldo, tu tipo marginal es de un <b>${Math.round(mg * 100)} %</b>: aportar 1.500 € te ahorraría unos <b>${money(1500 * mg)}</b> en la Renta.`, `What you contribute (up to €1,500 a year, plus what your employer puts into a workplace plan, up to €10,000 in total) is deducted from your IRPF base. With your salary, your marginal rate is about <b>${Math.round(mg * 100)}%</b>: contributing €1,500 would save you about <b>${money(1500 * mg)}</b> on your tax return.`)) + p(L('A cambio, el dinero queda bloqueado hasta la jubilación (salvo paro, enfermedad grave o aportaciones con más de 10 años) y al sacarlo tributa como sueldo. Si tu empresa tiene plan de empleo y te iguala aportaciones, aprovéchalo primero.', 'In exchange, the money is locked until retirement (except unemployment, serious illness or contributions older than 10 years) and is taxed as salary when you take it out. If your employer has a workplace plan and matches contributions, use that first.')))}
+  ${box(L('4. Cómo tributan las ganancias', '4. How gains are taxed'), `<div class="scroll"><table class="t"><thead><tr><th>${L('Ganancia al año', 'Yearly gain')}</th><th>${L('Tipo', 'Rate')}</th></tr></thead><tbody>${[['0 – 6.000 €', '19 %'], ['6.000 – 50.000 €', '21 %'], ['50.000 – 200.000 €', '23 %'], ['200.000 – 300.000 €', '27 %'], [L('Más de 300.000 €', 'Over €300,000'), '30 %']].map(([a, b]) => `<tr><td>${a}</td><td class="b">${b}</td></tr>`).join('')}</tbody></table></div>` + p(L('Solo pagas cuando vendes y ganas dinero, y las pérdidas compensan ganancias. Intereses y dividendos tributan en la misma escala.', 'You only pay when you sell at a profit, and losses offset gains. Interest and dividends are taxed on the same scale.')))}
+  <p class="xs mute">${L('Información general con las normas de 2026, no es asesoramiento financiero. Toda inversión puede perder valor.', 'General information based on 2026 rules, not financial advice. Any investment can lose value.')}</p>
+</section>`;
+};
 
 /* ---------- ISA ---------- */
 V.isa = () => {
@@ -1839,10 +1936,22 @@ const RATES_DEFAULT = {checked:'2026-12-15', list:[
   {id:'revolut', name:'Revolut Instant Access', aer:5.25, note:'promoción solo para clientes nuevos: con tu plan Plus cobrarías menos'},
   {id:'t212', name:'Trading 212 Cash ISA', aer:3.85, note:'sin impuestos, cuenta como ISA'},
 ]};
+const RATES_ES = {es:true, checked:'2026-12-19', list:[
+  {id:'tr', name:'Trade Republic', aer:4.07, note:'promoción hasta 20.000 € para clientes nuevos; luego 2,75 %'},
+  {id:'revolut', name:'Revolut Cuenta Remunerada', aer:3.51, note:'4 meses, hasta 25.000 €, clientes nuevos'},
+  {id:'openbank', name:'Openbank Cuenta Remunerada', aer:3.25, note:'12 meses, clientes nuevos con Bizum'},
+  {id:'kutxabank', name:'Kutxabank Cuenta Remunerada', aer:3.10, note:'primer año; luego 0,75 %'},
+  {id:'bankinter', name:'Bankinter Cuenta Digital', aer:3.00, note:'1 año, clientes nuevos'},
+  {id:'ing', name:'ING Cuenta Naranja', aer:0.30, note:'3 % solo 3 meses de bienvenida'},
+  {id:'n26', name:'N26 Cuenta de Ahorro', aer:0.50, note:''},
+  {id:'bank', name:'Cuenta corriente normal', aer:0, note:''},
+]};
+const ratesDefault = () => JSON.parse(JSON.stringify(ESP() ? RATES_ES : RATES_DEFAULT));
 function ratesNow() {
+  if (ESP() && !S.rates?.es) { const R0 = ratesDefault(), sv = accName(fund('ahorro')?.account || '').toLowerCase(), m = R0.list.find(x => sv && x.name.toLowerCase().startsWith(sv.split(' ')[0])); R0.current = m ? m.id : 'bank'; S.rates = R0; }
   if (!S.rates && NEWU()) { const R0 = JSON.parse(JSON.stringify(RATES_DEFAULT)), mz = R0.list.find(x => x.id === 'monzo'), rv = R0.list.find(x => x.id === 'revolut'); mz.name = 'Monzo Instant Access'; rv.note = L('promoción solo para clientes nuevos', 'promo for new customers only'); const sv = accName(fund('ahorro')?.account || '').toLowerCase(); const m = R0.list.find(x => sv && (x.name.toLowerCase().startsWith(sv) || (x.id === 't212' && sv.includes('trading')))); if (m) R0.current = m.id; S.rates = R0; }
   const R = (S.rates ||= JSON.parse(JSON.stringify(RATES_DEFAULT)));
-  if ((R.checked || '') < RATES_DEFAULT.checked) { const t = RATES_DEFAULT.list.find(x => x.id === 't212'), r = R.list.find(x => x.id === 't212'); if (t && r) r.aer = t.aer; R.checked = RATES_DEFAULT.checked; }
+  if (!R.es && (R.checked || '') < RATES_DEFAULT.checked) { const t = RATES_DEFAULT.list.find(x => x.id === 't212'), r = R.list.find(x => x.id === 't212'); if (t && r) r.aer = t.aer; R.checked = RATES_DEFAULT.checked; }
   if (!R.current && fund('ahorro')?.account === 't212') R.current = 't212';
   return R;
 }
@@ -1860,8 +1969,9 @@ V.intereses = () => {
   <div class="card" style="display:grid;gap:8px">
     <div class="b">Antes de mover tu dinero</div>
     <p class="small mute">Toca una cuenta para marcarla como la tuya. Los tipos son variables: los comprobé el ${fmtDay(parseYMD(R.checked))} en comparadores y pueden haber cambiado. Fíjate en los bonus temporales y los límites de retiradas.</p>
-    <p class="small mute">Con tu sueldo, los primeros 1.000 £ de intereses al año no pagan impuestos (Personal Savings Allowance). Si te pasas, usa un Cash ISA.</p>
-    <p class="small mute">Comprueba que la cuenta esté protegida por el FSCS (hasta 120.000 £ por banco).</p>
+    ${ESP() ? `<p class="small mute">${L('Los intereses tributan como ahorro en la Renta (19 % los primeros 6.000 €) y el banco ya te retiene un 19 %.', 'Interest is taxed as savings income (19% on the first €6,000) and the bank already withholds 19%.')}</p>
+    <p class="small mute">${L('Comprueba que la cuenta esté protegida por el Fondo de Garantía de Depósitos (hasta 100.000 € por banco). Los bancos europeos tienen su propio fondo equivalente.', 'Check the account is covered by the Deposit Guarantee Fund (up to €100,000 per bank). Other EU banks have their own equivalent scheme.')}</p>` : `<p class="small mute">Con tu sueldo, los primeros 1.000 £ de intereses al año no pagan impuestos (Personal Savings Allowance). Si te pasas, usa un Cash ISA.</p>
+    <p class="small mute">Comprueba que la cuenta esté protegida por el FSCS (hasta 120.000 £ por banco).</p>`}
     <button class="btn ghost" data-act="rateEdit">Editar tipos</button>
   </div>
 </section>`;
@@ -1872,7 +1982,7 @@ function ratesSheet() {
     <div class="grid2"><input class="inp" id="rn" placeholder="Otra cuenta"><input class="inp num" id="ra" inputmode="decimal" placeholder="% AER"></div>
     <button class="btn" id="ok">Guardar</button><button class="btn ghost" id="rs">Restaurar tipos de diciembre 2026</button>`, sh => {
     $('#ok', sh).onclick = () => { $$('[data-r]', sh).forEach(i => { const x = R.list.find(y => y.id === i.dataset.r); x.aer = parseNum(i.value); }); const n = $('#rn', sh).value.trim(); if (n) R.list.push({id:uid(), name:n, aer:parseNum($('#ra', sh).value), note:''}); R.checked = ymd(today()); save(); closeSheet(); render(); };
-    $('#rs', sh).onclick = () => { S.rates = JSON.parse(JSON.stringify(RATES_DEFAULT)); save(); closeSheet(); render(); };
+    $('#rs', sh).onclick = () => { S.rates = ratesDefault(); if (ESP()) S.rates.current = 'bank'; save(); closeSheet(); render(); };
   });
 }
 
@@ -2042,10 +2152,14 @@ function extraInsights2(L) {
   if (t.getMonth() === 11 && t.getDate() >= 20 || t.getMonth() === 0 && t.getDate() <= 10) L.push({tone:'good', icon:'invest', title:'Tu resumen del año está listo', body:'Mira en qué se fue tu dinero y cuánto has ahorrado.', go:'resumen', actLabel:'Ver resumen'});
 }
 Object.assign(ACT, {
-  checkSlip: () => { const key = slipKey || planKey(), s = {}; $$('[data-sl]').forEach(i => s[i.dataset.sl] = i.dataset.sl === 'code' ? i.value.trim().toUpperCase() : (i.value === '' ? null : parseNum(i.value))); if (s.gross == null) { toast('Escribe al menos el bruto'); return; } (S.payslips ||= {})[key] = s; if ((s.pension == null || +s.pension === 0) && (!S.settings.pensionStart || S.settings.pensionStart <= key)) S.settings.pensionStart = addKey(key, 1); save(); $('#slRes').innerHTML = slipResult(key, s); },
+  checkSlip: () => { const key = slipKey || planKey(), s = {}; $$('[data-sl]').forEach(i => s[i.dataset.sl] = i.dataset.sl === 'code' ? i.value.trim().toUpperCase() : (i.value === '' ? null : parseNum(i.value))); if (s.gross == null) { toast('Escribe al menos el bruto'); return; } (S.payslips ||= {})[key] = s; if (!ESP() && (s.pension == null || +s.pension === 0) && (!S.settings.pensionStart || S.settings.pensionStart <= key)) S.settings.pensionStart = addKey(key, 1); save(); $('#slRes').innerHTML = slipResult(key, s); },
   editDebt: id => debtSheet(id),
   pickLang: el => { I18N.set(el.dataset.arg); location.reload(); },
-  setCountry: el => { const c = el.dataset.arg; if (c === (S.settings.country || 'uk')) return; confirmSheet(c === 'es' ? L('¿Cambiar la app a España?', 'Switch the app to Spain?') : L('¿Cambiar la app a Reino Unido?', 'Switch the app to the UK?'), c === 'es' ? L('Todo se mostrará en euros y tus importes se quedan como están. Tu sueldo se toma como neto mensual.', 'Everything will show in euros and your amounts stay as they are. Your salary is taken as net per month.') : L('Todo se mostrará en libras y tus importes se quedan como están.', 'Everything will show in pounds and your amounts stay as they are.'), L('Cambiar', 'Switch'), () => { S.settings.country = c; if (c === 'es' && S.settings.payMode !== 'net') { S.settings.payMode = 'net'; S.settings.netMonthly = round2(payslip(curKey()).net); S.settings.payCur = 'EUR'; } save(); location.reload(); }); },
+  setCountry: el => { const c = el.dataset.arg; if (c === (S.settings.country || 'uk')) return; confirmSheet(c === 'es' ? L('¿Cambiar la app a España?', 'Switch the app to Spain?') : L('¿Cambiar la app a Reino Unido?', 'Switch the app to the UK?'), c === 'es' ? L('Todo se mostrará en euros y tus importes se quedan como están. Tu sueldo se toma como neto mensual.', 'Everything will show in euros and your amounts stay as they are. Your salary is taken as net per month.') : L('Todo se mostrará en libras y tus importes se quedan como están.', 'Everything will show in pounds and your amounts stay as they are.'), L('Cambiar', 'Switch'), () => { S.settings.country = c; if (c === 'uk' && S.settings.payMode === 'es') { S.settings.netMonthly = round2(steadyNet()); S.settings.payMode = 'net'; S.settings.payCur = 'EUR'; } if (c === 'es' && !['net', 'es'].includes(S.settings.payMode)) { const nn = round2(steadyNet()); S.settings.payMode = 'net'; S.settings.netMonthly = nn; S.settings.payCur = 'EUR'; } save(); location.reload(); }); },
+  setPayES: el => { const m = el.dataset.arg, s = S.settings; if (m === s.payMode) return;
+    if (m === 'es') { if (+s.netMonthly > 0 || !(+s.grossAnnual > 0)) s.grossAnnual = esGrossFromNet(toGBP(+s.netMonthly || 0, s.payCur || 'EUR'), +s.pagas || 12); s.payMode = 'es'; s.firstPay = ''; }
+    else { s.netMonthly = round2(steadyNet()); s.payCur = 'EUR'; s.payMode = 'net'; }
+    save(); render(); },
   setLang: el => { if (el.dataset.arg === I18N.lang) return; I18N.set(el.dataset.arg); location.reload(); },
   askCobro: () => { say(`¿Cuánto te ha llegado? Escríbeme <b>"he cobrado ${NF2.format(round2(S.cycles[planKey()]?.income ?? payslip(planKey()).net))}"</b> (con tu cifra real) y lo reparto yo solo.`); location.hash = 'ramon'; },
   delMonthPlan: k => { delete S.monthPlan[k]; save(); render(); toast('Ese mes vuelve al plan normal'); },
@@ -2645,7 +2759,7 @@ const me = text => CHAT.push({who:'u', html:esc(text)});
 function greet(quiet) {
   const h = new Date().getHours(), wk = !S.weeks[weekKey(today())];
   const name = S.settings.name ? esc(S.settings.name.split(' ')[0]) : '';
-  say(`${h < 14 ? '¡Buenos días' : h < 21 ? '¡Buenas tardes' : '¡Buenas noches'}${name && !EN && /^ram[oó]n/i.test(S.settings.name) ? ', tocayo' : name ? ', ' + name : ''}! Soy Ramón. Dime lo que has gastado, como <b>"cena 45 el viernes"</b> o <b>"Uber 12 ayer"</b>, o súbeme el extracto de Monzo o Revolut.`);
+  say(`${h < 14 ? '¡Buenos días' : h < 21 ? '¡Buenas tardes' : '¡Buenas noches'}${name && !EN && /^ram[oó]n/i.test(S.settings.name) ? ', tocayo' : name ? ', ' + name : ''}! Soy Ramón. Dime lo que has gastado, como <b>"cena 45 el viernes"</b> o <b>"Uber 12 ayer"</b>, o súbeme el extracto ${NEWU() ? 'de tu banco' : 'de Monzo o Revolut'}.`);
   const pk = planKey(), pc = S.cycles[pk];
   if (pc?.dist && pc.moved && transferPlan(pk).some(o => o.acc !== MAINA() && !pc.moved[o.acc])) sayTransfers(pk);
   if (today().getDay() === 0 && wk) say('Es domingo: ¿hacemos la revisión? Súbeme los extractos de la semana y yo cuadro todo.', {chips:[['Subir extracto', 'pickCSV'], ['Lo apunto a mano', 'focus']]});
@@ -2764,7 +2878,7 @@ async function importFile(file) {
   const text = await file.text();
   me('Extracto: ' + file.name);
   const st = readStatement(text);
-  if (!st) { say('No he podido leer ese archivo. Necesito el <b>CSV</b>: en Monzo, Gastos → Exportar → CSV; en Revolut, Cuenta → Extracto → Excel/CSV.'); render(); return; }
+  if (!st) { say(NEWU() ? 'No he podido leer ese archivo. Necesito el extracto en <b>CSV</b> (o Excel guardado como CSV) con columnas de fecha, concepto e importe. En casi todos los bancos está en Movimientos → Exportar o Descargar.' : 'No he podido leer ese archivo. Necesito el <b>CSV</b>: en Monzo, Gastos → Exportar → CSV; en Revolut, Cuenta → Extracto → Excel/CSV.'); render(); return; }
   const p = planImport(st);
   const pl = (n, a, b) => `${n} ${n === 1 ? a : b}`;
   const extra = [p.dups && pl(p.dups, 'que ya tenías apuntado', 'que ya tenías apuntados'), p.fixed && pl(p.fixed, 'gasto fijo', 'gastos fijos'), p.transfers && pl(p.transfers, 'traspaso', 'traspasos'), p.already && pl(p.already, 'ya importado', 'ya importados'), p.income && pl(p.income, 'ingreso', 'ingresos')].filter(Boolean);
@@ -2825,7 +2939,7 @@ const BANKS_ES = ['BBVA', 'Santander', 'CaixaBank', 'ING', 'Sabadell', 'Bankinte
 const EUR_OPTS = ['ING', 'BBVA', 'CaixaBank', 'Santander', 'Sabadell', 'Openbank', 'N26', 'Wise', 'Revolut'];
 let ON = null, onStep = 0;
 function onInit() {
-  ON = {country:'uk', name:'', payday:25, mode:'uk', gross:'', net:'', cur:'GBP', pension:'5', started:false, firstPay:curKey(), prevTax:'',
+  ON = {country:'uk', name:'', payday:25, mode:'uk', gross:'', net:'', cur:'GBP', pension:'5', pagas:'12', kids:'', kids3:'', started:false, firstPay:curKey(), prevTax:'',
     fixed:[{k:'home', n:L('Alquiler', 'Rent'), a:'', d:1}, {k:'home', n:L('Facturas (luz, gas, agua)', 'Bills (energy, water)'), a:'', d:1}, {k:'home', n:'Council Tax', a:'', d:1}, {k:'phone', n:L('Móvil e internet', 'Phone and internet'), a:'', d:1}, {k:'sub', n:L('Suscripciones', 'Subscriptions'), a:'', d:1}, {k:'other', n:L('Gimnasio', 'Gym'), a:'', d:1}],
     bud:{food:'', leisure:'', transport:'', buffer:''},
     banks:{main:'Monzo', spend:'Revolut', save:'Monzo', invest:'Trading 212'}, other:{main:'', spend:'', save:'', invest:''},
@@ -2838,6 +2952,7 @@ function onInit() {
 }
 const onNet = () => {
   if (ON.mode === 'net') return toGBP(parseNum(ON.net), ON.cur);
+  if (ON.mode === 'es') { const g = parseNum(ON.gross); return g ? esPay(g, +ON.pagas, esTipo(g, parseNum(ON.kids), parseNum(ON.kids3)), 3).net : 0; }
   const g = parseNum(ON.gross); if (!g) return 0;
   const pp = ON.pension === '' ? 5 : parseNum(ON.pension);
   const m = g / 12, pen = pp / 100 * Math.max(0, Math.min(m, TAX.qeU / 12) - TAX.qeL / 12), tx = Math.max(0, m - pen - TAX.pa / 12), b1 = TAX.basic / 12;
@@ -2876,9 +2991,14 @@ V.setup = () => {
   let body = '';
   if (onStep === 0) body = `
     <div class="f">${L('¿Dónde vives y cobras?', 'Where do you live and get paid?')}<div class="seg" data-noi18n><button class="${ON.country === 'uk' ? 'on' : ''}" data-act="onCountry" data-arg="uk">🇬🇧 ${L('Reino Unido', 'United Kingdom')}</button><button class="${ON.country === 'es' ? 'on' : ''}" data-act="onCountry" data-arg="es">🇪🇸 ${L('España', 'Spain')}</button></div>
-    ${ON.country === 'es' ? `<p class="xs mute" style="margin-top:6px">${L('Todo irá en euros. Por ahora pon tu sueldo neto (lo que te llega al banco).', 'Everything will be in euros. For now, enter your net pay (what reaches your bank).')}</p>` : ''}</div>
+    ${ON.country === 'es' ? `<p class="xs mute" style="margin-top:6px">${L('Todo irá en euros, con IRPF y Seguridad Social españoles.', 'Everything will be in euros, with Spanish income tax (IRPF) and Social Security.')}</p>` : ''}</div>
     <label class="f">${L('¿Cómo te llamas?', 'What\'s your name?')}<input class="inp" data-on="name" value="${esc(ON.name)}" autocomplete="given-name"></label>
-    ${ON.country === 'es' ? '' : `<div class="f">${L('¿Cómo quieres poner tu sueldo?', 'How do you want to enter your salary?')}
+    ${ON.country === 'es' ? `<div class="f">${L('¿Cómo quieres poner tu sueldo?', 'How do you want to enter your salary?')}
+      <div class="seg"><button class="${ON.mode === 'es' ? 'on' : ''}" data-act="onMode" data-arg="es">${L('Bruto anual', 'Gross yearly')}</button><button class="${ON.mode === 'net' ? 'on' : ''}" data-act="onMode" data-arg="net">${L('Neto al mes', 'Net per month')}</button></div></div>
+      ${ON.mode === 'es' ? `<label class="f">${L('Sueldo bruto anual (€)', 'Gross yearly salary (€)')}<input class="inp num" inputmode="decimal" data-on="gross" value="${esc(ON.gross)}" placeholder="28000"></label>
+      <div class="f">${L('¿En cuántas pagas cobras?', 'How many payments a year?')}${onSeg('pagas', [['12', L('12 (extras prorrateadas)', '12 (extras spread)')], ['14', L('14 (extra jun. y dic.)', '14 (extra Jun & Dec)')]])}</div>
+      <div class="grid2"><label class="f">${L('Hijos', 'Children')}<input class="inp num" inputmode="numeric" data-on="kids" value="${esc(ON.kids)}" placeholder="0"></label><label class="f">${L('Menores de 3', 'Under 3')}<input class="inp num" inputmode="numeric" data-on="kids3" value="${esc(ON.kids3)}" placeholder="0"></label></div>
+      <p class="xs mute">${L('Calculo yo la retención de IRPF y la Seguridad Social (6,50 %). Si tu nómina tiene otro % de IRPF, podrás ponerlo luego en Ajustes. Con 14 pagas, la extra de junio y diciembre va a tu ahorro.', 'I\'ll work out IRPF withholding and Social Security (6.50%). If your payslip shows a different IRPF %, you can enter it later in Settings. With 14 payments, the June and December extra goes to your savings.')}</p>` : ''}` : `<div class="f">${L('¿Cómo quieres poner tu sueldo?', 'How do you want to enter your salary?')}
       <div class="seg"><button class="${ON.mode === 'uk' ? 'on' : ''}" data-act="onMode" data-arg="uk">${L('Bruto anual (Reino Unido)', 'Gross yearly (UK)')}</button><button class="${ON.mode === 'net' ? 'on' : ''}" data-act="onMode" data-arg="net">${L('Neto al mes', 'Net per month')}</button></div></div>`}
     ${ON.mode === 'uk' ? `<label class="f">${L('Sueldo bruto anual (£)', 'Gross yearly salary (£)')}<input class="inp num" inputmode="decimal" data-on="gross" value="${esc(ON.gross)}" placeholder="32000"></label>
       <label class="f">${L('Pensión de empresa: % que pones tú', 'Workplace pension: % you pay in')}<input class="inp num" inputmode="decimal" data-on="pension" value="${esc(ON.pension)}" placeholder="5"></label>
@@ -2886,7 +3006,7 @@ V.setup = () => {
       <div class="f">${L('¿Empezaste este trabajo después del 6 de abril de este año fiscal?', 'Did you start this job after 6 April this tax year?')}${onSeg('started', [[false, L('No', 'No')], [true, L('Sí', 'Yes')]])}</div>
       ${ON.started ? `<div class="grid2"><label class="f">${L('Mes de tu primera nómina', 'Month of your first payslip')}<select class="inp" data-on="firstPay">${fpOpts.map(k => `<option value="${k}" ${k === ON.firstPay ? 'selected' : ''}>${keyLabel(k)}</option>`).join('')}</select></label><label class="f">${L('Lo que ganaste antes desde abril (£)', 'What you earned before, since April (£)')}<input class="inp num" inputmode="decimal" data-on="prevTax" value="${esc(ON.prevTax)}" placeholder="0"></label></div>
       <p class="xs mute">${L('Con esto calculo bien el impuesto de tus primeros meses, que suele ser más bajo.', 'This lets me work out the tax on your first months correctly, which is usually lower.')}</p>` : ''}`
-    : ON.country === 'es' ? `<label class="f">${L('Lo que te llega al mes (€)', 'What you receive per month (€)')}<input class="inp num" inputmode="decimal" data-on="net" value="${esc(ON.net)}" placeholder="1800"></label>` : `<div class="grid2"><label class="f">${L('Lo que te llega al mes', 'What you receive per month')}<input class="inp num" inputmode="decimal" data-on="net" value="${esc(ON.net)}" placeholder="2200"></label><label class="f">${L('Moneda', 'Currency')}<select class="inp" data-on="cur"><option value="GBP" ${ON.cur === 'GBP' ? 'selected' : ''}>£ ${L('Libras', 'Pounds')}</option><option value="EUR" ${ON.cur === 'EUR' ? 'selected' : ''}>€ Euros</option></select></label></div>
+    : ON.country === 'es' ? (ON.mode === 'net' ? `<label class="f">${L('Lo que te llega al mes (€)', 'What you receive per month (€)')}<input class="inp num" inputmode="decimal" data-on="net" value="${esc(ON.net)}" placeholder="1800"></label>` : '') : `<div class="grid2"><label class="f">${L('Lo que te llega al mes', 'What you receive per month')}<input class="inp num" inputmode="decimal" data-on="net" value="${esc(ON.net)}" placeholder="2200"></label><label class="f">${L('Moneda', 'Currency')}<select class="inp" data-on="cur"><option value="GBP" ${ON.cur === 'GBP' ? 'selected' : ''}>£ ${L('Libras', 'Pounds')}</option><option value="EUR" ${ON.cur === 'EUR' ? 'selected' : ''}>€ Euros</option></select></label></div>
       ${ON.cur === 'EUR' ? `<p class="xs mute">${L('La app trabaja en libras: convierto tu sueldo al cambio del día.', 'The app works in pounds: I convert your salary at today\'s rate.')}</p>` : ''}`}
     <label class="f">${L('Día del mes en que cobras', 'Day of the month you get paid')}<input class="inp num" inputmode="numeric" data-on="payday" value="${esc(ON.payday)}"></label>
     <div class="card flat row between"><span class="small mute b">${L('Neto al mes', 'Net per month')}</span><b class="num" data-ontot="net">${net > 0 ? money0(net) : '—'}</b></div>`;
@@ -2975,7 +3095,7 @@ function finishSetup() {
   const B = blank();
   const nm = {ahorro:L('Ahorro', 'Savings'), inversion:L('Inversión', 'Investing'), viajes:L('Viajes', 'Travel'), regalos:L('Regalos', 'Gifts'), margen:L('Margen', 'Buffer')};
   const uk = ON.mode === 'uk';
-  B.settings = {...B.settings, ready:true, country:ON.country, name:ON.name.trim(), payday:clamp(Math.round(parseNum(ON.payday)) || 1, 1, 31), payMode:ON.mode, grossAnnual:uk ? parseNum(ON.gross) : 0, netMonthly:uk ? 0 : parseNum(ON.net), payCur:ON.cur, efTarget:parseNum(ON.ef) || 0, mainAcc:main, spendAcc:spend, autoB:true, pensionPct:uk ? (ON.pension === '' ? 5 : parseNum(ON.pension)) : 0, firstPay:uk && ON.started ? ON.firstPay : '', prevTaxable:uk && ON.started ? parseNum(ON.prevTax) : 0, onboarded:ymd(today()), tour:'todo'};
+  B.settings = {...B.settings, ready:true, country:ON.country, name:ON.name.trim(), payday:clamp(Math.round(parseNum(ON.payday)) || 1, 1, 31), payMode:ON.mode, grossAnnual:uk || ON.mode === 'es' ? parseNum(ON.gross) : 0, netMonthly:ON.mode === 'net' ? parseNum(ON.net) : 0, pagas:ON.mode === 'es' ? +ON.pagas || 12 : 12, kids:Math.round(parseNum(ON.kids)) || 0, kids3:Math.round(parseNum(ON.kids3)) || 0, payCur:ON.cur, efTarget:parseNum(ON.ef) || 0, mainAcc:main, spendAcc:spend, autoB:true, pensionPct:uk ? (ON.pension === '' ? 5 : parseNum(ON.pension)) : 0, firstPay:uk && ON.started ? ON.firstPay : '', prevTaxable:uk && ON.started ? parseNum(ON.prevTax) : 0, onboarded:ymd(today()), tour:'todo'};
   B.accounts = Object.values(acc).map(a => ({id:a.id, name:a.name, cur:a.cur, role:a.roles.join(' · ').replace(/^./, c => c.toUpperCase())}));
   B.funds = B.funds.filter(f => f.id !== 'eur' || eurAcc).map(f => f.id === 'eur'
     ? {...f, name:`Euros (${acc[eurAcc].name.replace(/ €$/, '')})`, account:eurAcc, balance:parseNum(ON.have.eur)}
@@ -3002,7 +3122,7 @@ function finishSetup() {
 Object.assign(ACT, {
   onMode: el => { onKeep(); ON.mode = el.dataset.arg; render(); },
   onCountry: el => { onKeep(); const c = el.dataset.arg; if (c === ON.country) return; ON.country = c;
-    if (c === 'es') { ON.mode = 'net'; ON.cur = 'EUR'; ON.eurBank = '__none'; ON.fixed = ON.fixed.filter(f => f.n !== 'Council Tax'); ON.fixed.forEach(f => { if (f.k === 'home' && /facturas|bills/i.test(f.n)) f.n = L('Facturas (luz, agua, gas)', 'Bills (electricity, water, gas)'); }); if (ON.trip.from === 'LON') ON.trip.from = 'MAD'; ON.banks = {main:'BBVA', spend:'BBVA', save:'ING', invest:'MyInvestor'}; }
+    if (c === 'es') { ON.mode = 'es'; ON.cur = 'EUR'; ON.eurBank = '__none'; ON.fixed = ON.fixed.filter(f => f.n !== 'Council Tax'); ON.fixed.forEach(f => { if (f.k === 'home' && /facturas|bills/i.test(f.n)) f.n = L('Facturas (luz, agua, gas)', 'Bills (electricity, water, gas)'); }); if (ON.trip.from === 'LON') ON.trip.from = 'MAD'; ON.banks = {main:'BBVA', spend:'BBVA', save:'ING', invest:'MyInvestor'}; }
     else { ON.mode = 'uk'; ON.cur = 'GBP'; if (!ON.fixed.some(f => f.n === 'Council Tax')) ON.fixed.splice(2, 0, {k:'home', n:'Council Tax', a:'', d:1}); if (ON.trip.from === 'MAD') ON.trip.from = 'LON'; ON.banks = {main:'Monzo', spend:'Revolut', save:'Monzo', invest:'Trading 212'}; }
     render(); },
   onSet: el => { onKeep(); const [p, v] = el.dataset.arg.split('|'), [a, b] = p.split('.'), val = v === 'true' ? true : v === 'false' ? false : v; if (b) ON[a][b] = val; else ON[a] = val; render(); },
