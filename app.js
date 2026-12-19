@@ -18,8 +18,10 @@ const LOC = EN ? 'en-GB' : 'de-DE';
 const NF0 = new Intl.NumberFormat(LOC, {maximumFractionDigits: 0});
 const NF2 = new Intl.NumberFormat(LOC, {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const SYM = {GBP: '£', EUR: '€', USD: '$'};
+const ESP = () => { try { return (S?.settings?.ready ? S.settings.country : (typeof ON !== 'undefined' && ON?.country) || S?.settings?.country) === 'es'; } catch (e) { return false; } };
 function money(n, cur = 'GBP', dec) {
   n = +n || 0;
+  if (ESP() && cur === 'GBP') cur = 'EUR';
   const s = SYM[cur] || '';
   const useDec = dec ?? false;
   const body = (useDec ? NF2 : NF0).format(Math.abs(n));
@@ -76,7 +78,7 @@ const KEY = 'ramoney.v1';
 function blank() {
   return {
     v: 1,
-    settings: {ready:false, name:'', grossAnnual:0, payday:15, pensionPct:5, prevTaxable:0, firstPay:'', firstExtraDays:0, alpha:0.4, efTarget:6000, growth:6, autoB:true, extraTo:'ahorro', finnhub:''},
+    settings: {ready:false, country:'uk', name:'', grossAnnual:0, payday:15, pensionPct:5, prevTaxable:0, firstPay:'', firstExtraDays:0, alpha:0.4, efTarget:6000, growth:6, autoB:true, extraTo:'ahorro', finnhub:''},
     accounts: [
       {id:'monzo', name:'Monzo', cur:'GBP', role:'Ahorro y gastos fijos'},
       {id:'revolut', name:'Revolut', cur:'GBP', role:'Gasto del día a día'},
@@ -130,8 +132,8 @@ const FXK = 'ramoney.fx';
 let FX = (() => { try { return JSON.parse(localStorage.getItem(FXK)) || null; } catch (e) { return null; } })();
 const rateEUR = () => FX?.latest?.EUR || 1.15;   // EUR por 1 GBP
 const rateUSD = () => FX?.latest?.USD || 1.33;
-const toGBP = (a, cur) => cur === 'EUR' ? a / rateEUR() : cur === 'USD' ? a / rateUSD() : a;
-const fromGBP = (a, cur) => cur === 'EUR' ? a * rateEUR() : cur === 'USD' ? a * rateUSD() : a;
+const toGBP = (a, cur) => ESP() ? (cur === 'USD' ? a / rateUSD() * rateEUR() : a) : cur === 'EUR' ? a / rateEUR() : cur === 'USD' ? a / rateUSD() : a;
+const fromGBP = (a, cur) => ESP() ? (cur === 'USD' ? a * rateUSD() / rateEUR() : a) : cur === 'EUR' ? a * rateEUR() : cur === 'USD' ? a * rateUSD() : a;
 async function getJSON(urls) {
   for (const u of urls) { try { const r = await fetch(u); if (r.ok) return await r.json(); } catch (e) {} }
   throw new Error('offline');
@@ -367,10 +369,10 @@ function insights() {
   }
   // Libra/euro
   const fa = fxAdvice();
-  if (fa && fa.tone === 'good') L.push({tone:'good', icon:'eur', title:fa.title, body:`1 £ = ${NF2.format(fa.r)} €. ${fa.body}`, go:'mercados', actLabel:'Ver libra/euro'});
+  if (fa && fa.tone === 'good' && !ESP()) L.push({tone:'good', icon:'eur', title:fa.title, body:`1 £ = ${NF2.format(fa.r)} €. ${fa.body}`, go:'mercados', actLabel:'Ver libra/euro'});
   // ISA
   const m = t.getMonth();
-  if ((m === 2 || (m === 3 && t.getDate() <= 5)) && S.funds.some(f => f.kind === 'invest' && f.balance > 0)) L.push({tone:'info', icon:'cal', title:'El año fiscal acaba el 5 de abril', body:'Lo que no metas en tu ISA antes de esa fecha no se acumula al año siguiente (límite de 20.000 £ por año).'});
+  if (!ESP() && (m === 2 || (m === 3 && t.getDate() <= 5)) && S.funds.some(f => f.kind === 'invest' && f.balance > 0)) L.push({tone:'info', icon:'cal', title:'El año fiscal acaba el 5 de abril', body:'Lo que no metas en tu ISA antes de esa fecha no se acumula al año siguiente (límite de 20.000 £ por año).'});
   // Ocio alto
   const lei = budget('leisure');
   if (lei && lei.est > 300) L.push({tone:'info', icon:'leisure', title:'Idea para recortar ocio', body:`Tu ocio es ${money(lei.est)} al mes. Bajar 20 £ por semana son ${money(20 * 52)} más al año para tus fondos, sin dejar de salir.`});
@@ -624,7 +626,7 @@ let fxRange = 365;
 V.mercados = () => {
   const fa = fxAdvice(), ing = fund('eur');
   return `<section class="view">
-  <div><h1 class="page-title">Mercados</h1><p class="page-sub">Libra/euro, tus acciones y los grandes índices.</p></div>
+${ESP() ? `<div><h1 class="page-title">${L('Mercados', 'Markets')}</h1><p class="page-sub">${L('Tus acciones y los grandes índices.', 'Your shares and the major indices.')}</p></div>` : `  <div><h1 class="page-title">Mercados</h1><p class="page-sub">Libra/euro, tus acciones y los grandes índices.</p></div>
   <div class="card" style="display:grid;gap:12px">
     <div class="row between"><div><div class="small mute b">Libra → Euro</div><div class="amount num" style="font-size:30px">${fa ? '1 £ = ' + NF2.format(fa.r).replace(/(\d)$/, '$1') + ' €' : '—'}</div>${fa ? `<div class="small b ${fa.chg30 >= 0 ? 'pos' : 'neg'}">${fa.chg30 >= 0 ? '▲' : '▼'} ${NF2.format(Math.abs(fa.chg30))} % en 30 días</div>` : '<div class="small mute">Conéctate para cargar el tipo de cambio</div>'}</div>
     <button class="btn ghost sm" data-act="fxRefresh">Actualizar</button></div>
@@ -635,6 +637,7 @@ V.mercados = () => {
     ${ing ? `<div class="row between card flat" style="padding:14px"><div><div class="small mute b">${NEWU() ? L(`Tu cuenta en euros (${accName(ing.account)})`, `Your euro account (${accName(ing.account)})`) : 'Tu cuenta ING'}</div><div class="b num" style="font-size:18px">${money(ing.balance, 'EUR', true)}</div><div class="xs mute">≈ ${money(fundGBP(ing), 'GBP', true)} hoy</div></div><button class="btn sm" data-act="transfer" data-arg="eur">Comprar euros</button></div>` : ''}
     <label class="f">Calculadora<div class="row"><input class="inp num" id="fxCalc" inputmode="decimal" placeholder="Libras" style="flex:1"><b class="num" id="fxOut" style="min-width:110px;text-align:right">= 0 €</b></div></label>
   </div>
+`}
   <div class="sec-title"><h2>Tus acciones</h2><button data-act="editHolding" data-arg="">Añadir</button></div>
   <div class="card list" style="padding-block:4px">${S.holdings.length ? S.holdings.map(h => { const v = (+h.price || 0) * (+h.shares || 0), pl = h.cost ? ((+h.price || 0) / +h.cost - 1) * 100 : null; return `<button class="item" data-act="viewHolding" data-arg="${h.id}"><span class="swatch" style="background:var(--brand-soft);color:var(--brand-ink);font-weight:800;font-size:12px">${esc(h.ticker.split(':').pop().slice(0, 4))}</span><div class="grow"><div class="t">${esc(h.name || h.ticker)}</div><div class="s">${esc(h.shares)} acciones${h.price ? ' · ' + money(h.price, h.cur, true) : ''}${h.dp != null ? ` · <span class="${h.dp >= 0 ? 'pos' : 'neg'}">${h.dp >= 0 ? '+' : ''}${NF2.format(h.dp)} % hoy</span>` : ''}</div></div><div style="text-align:right"><div class="v num">${h.price ? money(v, h.cur) : '—'}</div>${pl != null && h.price ? `<div class="xs b ${pl >= 0 ? 'pos' : 'neg'}">${pl >= 0 ? '+' : ''}${NF2.format(pl)} %</div>` : ''}</div></button>`; }).join('') : '<div class="empty">Cuando inviertas, añade aquí tus acciones o fondos indexados para seguirlos en directo.</div>'}</div>
   ${S.holdings.length && !S.settings.finnhub ? '<p class="xs mute" style="margin:-4px 4px 0">Para ver el valor de tus acciones con precio en vivo, añade una clave gratuita de Finnhub en Ajustes. Sin ella puedes abrir cada acción y ver su gráfico en directo.</p>' : ''}
@@ -685,12 +688,14 @@ V.ajustes = () => {
   <div class="card" style="display:grid;gap:10px">
     <div class="row between"><div><div class="b">${L('Idioma', 'Language')}</div><div class="xs mute">${L('Cambia toda la app y el asistente (Ramón en español, Luna en inglés).', 'Changes the whole app and the assistant (Ramón in Spanish, Luna in English).')}</div></div></div>
     <div class="seg" data-noi18n><button class="${EN ? '' : 'on'}" data-act="setLang" data-arg="es">Español</button><button class="${EN ? 'on' : ''}" data-act="setLang" data-arg="en">English</button></div>
+    <div class="row between" style="margin-top:4px"><div><div class="b">${L('País', 'Country')}</div><div class="xs mute">${L('Moneda e impuestos de la app.', 'The app\'s currency and taxes.')}</div></div></div>
+    <div class="seg" data-noi18n><button class="${ESP() ? '' : 'on'}" data-act="setCountry" data-arg="uk">🇬🇧 ${L('Reino Unido', 'United Kingdom')}</button><button class="${ESP() ? 'on' : ''}" data-act="setCountry" data-arg="es">🇪🇸 ${L('España', 'Spain')}</button></div>
   </div>
   <div class="card row between" style="gap:12px"><div><div class="b">${L('Tutorial', 'App tour')}</div><div class="xs mute">${L(`Vuelve a ver cómo funciona la app, con ${ASSIST}.`, `See how the app works again, with ${ASSIST}.`)}</div></div><button class="btn ghost sm" data-act="tour">${L('Ver', 'Watch')}</button></div>
   ${s.payMode === 'net' ? `<div class="card" style="display:grid;gap:12px"><div class="b">${L('Lo que cobras', 'What you earn')}</div>
     <div class="grid2"><label class="f">${L('Neto al mes', 'Net per month')}<input class="inp num" inputmode="decimal" data-set="netMonthly" value="${esc(s.netMonthly)}"></label><label class="f">${L('Moneda', 'Currency')}<select class="inp" data-set="payCur"><option value="GBP" ${s.payCur !== 'EUR' ? 'selected' : ''}>£</option><option value="EUR" ${s.payCur === 'EUR' ? 'selected' : ''}>€</option></select></label></div>
     <label class="f">${L('Día de cobro', 'Payday')}<input class="inp num" inputmode="numeric" data-set="payday" value="${esc(s.payday)}"></label></div>` : ''}
-  <div class="card" style="display:grid;gap:12px">
+${ESP() ? `<div class="card" style="display:grid;gap:12px"><div class="b">${L('Tú', 'You')}</div><label class="f">${L('Nombre', 'Name')}<input class="inp" data-set="name" value="${esc(s.name)}"></label></div>` : `  <div class="card" style="display:grid;gap:12px">
     <div class="b">Tú y tu nómina</div>
     <label class="f">Nombre<input class="inp" data-set="name" value="${esc(s.name)}"></label>
     <div class="grid2"><label class="f">Sueldo bruto anual (£)<input class="inp num" inputmode="decimal" data-set="grossAnnual" value="${esc(s.grossAnnual)}"></label><label class="f">Día de cobro<input class="inp num" inputmode="numeric" data-set="payday" value="${esc(s.payday)}"></label></div>
@@ -702,7 +707,7 @@ V.ajustes = () => {
     ${(() => { const rf = refundInfo(); return rf ? `<div class="card flat" style="display:grid;gap:8px"><div class="row between"><span class="b">Devolución prevista de Hacienda</span><b class="num pos">${money(rf.amount)}</b></div><div class="grid2"><label class="f">Mes en que la esperas<input class="inp" data-set="refundKey" value="${esc(rf.key)}" placeholder="2027-07"></label><label class="f">¿Ya la has recibido?<select class="inp" data-set="refundReceived"><option value="" ${!s.refundReceived ? 'selected' : ''}>Todavía no</option><option value="1" ${s.refundReceived ? 'selected' : ''}>Sí</option></select></label></div><p class="xs mute">Es la exención de abril a noviembre que no has usado. La previsión la suma a ${esc(fund(s.extraTo)?.name || 'Ahorro')} ese mes.</p></div>` : ''; })()}
     <div class="scroll"><table class="t"><thead><tr><th>Cobro</th><th>Bruto</th><th>Pensión</th><th>Impuesto</th><th>NI</th><th>Neto</th></tr></thead><tbody>${months.map(k => { const p = payslip(k), c = S.cycles[k]; return `<tr><td>${MES[+k.split('-')[1] - 1]} ${k.slice(2, 4)}</td><td>${money(p.gross)}</td><td>${money(p.pension)}</td><td>${money(p.tax)}</td><td>${money(p.ni)}</td><td class="b">${c?.income != null ? money(c.income) + ' ✓' : money(p.net)}${p.actual ? ' *' : ''}</td></tr>`; }).join('')}</tbody></table></div>
     <p class="xs mute">${L(`Estimación con código 1257L ${(s.taxBasis || 'cumulative') === 'month1' ? 'mes a mes (M1)' : 'acumulado'}, pensión de auto-enrolment sobre ingresos cualificados y tipos 2026/27. Tu nómina real manda: confírmala cada mes en Revisión`, `Estimate with tax code 1257L ${(s.taxBasis || 'cumulative') === 'month1' ? 'month by month (M1)' : 'cumulative'}, auto-enrolment pension on qualifying earnings and 2026/27 rates. Your real payslip wins: confirm it every month in Review`)}.</p>
-  </div>
+  </div>`}
   <div class="card" style="display:grid;gap:12px">
     <div class="b">Plan</div>
     <div class="grid2"><label class="f">Colchón objetivo (£)<input class="inp num" inputmode="decimal" data-set="efTarget" value="${esc(s.efTarget)}"></label><label class="f">Rentabilidad inversión (%/año)<input class="inp num" inputmode="decimal" data-set="growth" value="${esc(s.growth)}"></label></div>
@@ -722,7 +727,7 @@ V.ajustes = () => {
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 2.7 · ${L('hecho para ti', 'made for you')}</p>
+  <p class="xs mute" style="text-align:center">RaMoney 2.8 · ${L('hecho para ti', 'made for you')}</p>
 </section>`;
 };
 
@@ -750,14 +755,14 @@ function after(r) {
     $$('[data-planb]').forEach(i => i.onchange = () => { S.planB[i.dataset.planb] = parseNum(i.value); save(); render(); });
   }
   if (r === 'mercados') {
-    drawFX();
-    const calc = $('#fxCalc'); calc.oninput = () => { $('#fxOut').textContent = '= ' + money(parseNum(calc.value) * rateEUR(), 'EUR', true); };
+    if ($('#fxChart')) drawFX();
+    const calc = $('#fxCalc'); if (calc) calc.oninput = () => { $('#fxOut').textContent = '= ' + money(parseNum(calc.value) * rateEUR(), 'EUR', true); };
     tv($('#tvMarkets'), 'market-overview', {dateRange:'12M', showChart:true, showSymbolLogo:true, showFloatingTooltip:true, plotLineColorGrowing:'#6D5BFF', plotLineColorFalling:'#FF7A59', belowLineFillColorGrowing:'rgba(109,91,255,0.12)', belowLineFillColorFalling:'rgba(255,122,89,0.12)', belowLineFillColorGrowingBottom:'rgba(109,91,255,0)', belowLineFillColorFallingBottom:'rgba(255,122,89,0)', symbolActiveColor:'rgba(109,91,255,0.12)', tabs:[
       {title:'Índices', symbols:[{s:'FOREXCOM:SPXUSD', d:'S&P 500'}, {s:'FOREXCOM:NSXUSD', d:'Nasdaq 100'}, {s:'FOREXCOM:DJI', d:'Dow Jones'}, {s:'FOREXCOM:UKXGBP', d:'FTSE 100'}, {s:'INDEX:DEU40', d:'DAX'}, {s:'INDEX:NKY', d:'Nikkei 225'}]},
       {title:'Europa', symbols:[{s:'FOREXCOM:UKXGBP', d:'FTSE 100'}, {s:'INDEX:DEU40', d:'DAX'}, {s:'INDEX:CAC40', d:'CAC 40'}, {s:'BME:IBC', d:'IBEX 35'}, {s:'TVC:SX5E', d:'Euro Stoxx 50'}]},
       {title:'Divisas', symbols:[{s:'FX:GBPEUR', d:'GBP/EUR'}, {s:'FX:GBPUSD', d:'GBP/USD'}, {s:'FX:EURUSD', d:'EUR/USD'}, {s:'BITSTAMP:BTCUSD', d:'Bitcoin'}, {s:'TVC:GOLD', d:'Oro'}]},
     ]});
-    loadFX().then(() => { if (route() === 'mercados') drawFX(); });
+    loadFX().then(() => { if (route() === 'mercados' && $('#fxChart')) drawFX(); });
     refreshQuotes();
   }
   if (r === 'ajustes') {
@@ -2040,6 +2045,7 @@ Object.assign(ACT, {
   checkSlip: () => { const key = slipKey || planKey(), s = {}; $$('[data-sl]').forEach(i => s[i.dataset.sl] = i.dataset.sl === 'code' ? i.value.trim().toUpperCase() : (i.value === '' ? null : parseNum(i.value))); if (s.gross == null) { toast('Escribe al menos el bruto'); return; } (S.payslips ||= {})[key] = s; if ((s.pension == null || +s.pension === 0) && (!S.settings.pensionStart || S.settings.pensionStart <= key)) S.settings.pensionStart = addKey(key, 1); save(); $('#slRes').innerHTML = slipResult(key, s); },
   editDebt: id => debtSheet(id),
   pickLang: el => { I18N.set(el.dataset.arg); location.reload(); },
+  setCountry: el => { const c = el.dataset.arg; if (c === (S.settings.country || 'uk')) return; confirmSheet(c === 'es' ? L('¿Cambiar la app a España?', 'Switch the app to Spain?') : L('¿Cambiar la app a Reino Unido?', 'Switch the app to the UK?'), c === 'es' ? L('Todo se mostrará en euros y tus importes se quedan como están. Tu sueldo se toma como neto mensual.', 'Everything will show in euros and your amounts stay as they are. Your salary is taken as net per month.') : L('Todo se mostrará en libras y tus importes se quedan como están.', 'Everything will show in pounds and your amounts stay as they are.'), L('Cambiar', 'Switch'), () => { S.settings.country = c; if (c === 'es' && S.settings.payMode !== 'net') { S.settings.payMode = 'net'; S.settings.netMonthly = round2(payslip(curKey()).net); S.settings.payCur = 'EUR'; } save(); location.reload(); }); },
   setLang: el => { if (el.dataset.arg === I18N.lang) return; I18N.set(el.dataset.arg); location.reload(); },
   askCobro: () => { say(`¿Cuánto te ha llegado? Escríbeme <b>"he cobrado ${NF2.format(round2(S.cycles[planKey()]?.income ?? payslip(planKey()).net))}"</b> (con tu cifra real) y lo reparto yo solo.`); location.hash = 'ramon'; },
   delMonthPlan: k => { delete S.monthPlan[k]; save(); render(); toast('Ese mes vuelve al plan normal'); },
@@ -2815,10 +2821,11 @@ Object.assign(ACT, {
 /* ---------- Bienvenida: formulario para nuevos usuarios ---------- */
 const BANKS = ['Monzo', 'Revolut', 'Starling', 'Barclays', 'HSBC', 'Lloyds', 'NatWest', 'Santander', 'Nationwide', 'Halifax', 'Chase', 'Chip', 'Trading 212', 'Vanguard', 'Freetrade', 'InvestEngine', 'Wise', 'ING', 'BBVA', 'CaixaBank'];
 const EUR_BANKS = ['ING', 'BBVA', 'CaixaBank'];
+const BANKS_ES = ['BBVA', 'Santander', 'CaixaBank', 'ING', 'Sabadell', 'Bankinter', 'Unicaja', 'Kutxabank', 'Abanca', 'Ibercaja', 'Openbank', 'EVO Banco', 'Revolut', 'N26', 'Wise', 'Trade Republic', 'MyInvestor', 'Indexa Capital', 'Renta 4', 'DEGIRO'];
 const EUR_OPTS = ['ING', 'BBVA', 'CaixaBank', 'Santander', 'Sabadell', 'Openbank', 'N26', 'Wise', 'Revolut'];
 let ON = null, onStep = 0;
 function onInit() {
-  ON = {name:'', payday:25, mode:'uk', gross:'', net:'', cur:'GBP', pension:'5', started:false, firstPay:curKey(), prevTax:'',
+  ON = {country:'uk', name:'', payday:25, mode:'uk', gross:'', net:'', cur:'GBP', pension:'5', started:false, firstPay:curKey(), prevTax:'',
     fixed:[{k:'home', n:L('Alquiler', 'Rent'), a:'', d:1}, {k:'home', n:L('Facturas (luz, gas, agua)', 'Bills (energy, water)'), a:'', d:1}, {k:'home', n:'Council Tax', a:'', d:1}, {k:'phone', n:L('Móvil e internet', 'Phone and internet'), a:'', d:1}, {k:'sub', n:L('Suscripciones', 'Subscriptions'), a:'', d:1}, {k:'other', n:L('Gimnasio', 'Gym'), a:'', d:1}],
     bud:{food:'', leisure:'', transport:'', buffer:''},
     banks:{main:'Monzo', spend:'Revolut', save:'Monzo', invest:'Trading 212'}, other:{main:'', spend:'', save:'', invest:''},
@@ -2857,7 +2864,7 @@ function onSuggestFunds() {
   }
   if (!parseNum(ON.ef)) ON.ef = String(Math.round((onFixed() + onBud() + onDebtM()) * 3 / 100) * 100);
 }
-const bankSel = (k, label) => `<label class="f">${label}<select class="inp" data-onb="${k}">${BANKS.map(b => `<option ${ON.banks[k] === b ? 'selected' : ''}>${b}</option>`).join('')}<option value="__other" ${ON.banks[k] === '__other' ? 'selected' : ''}>${L('Otro…', 'Other…')}</option></select>${ON.banks[k] === '__other' ? `<input class="inp" data-onbo="${k}" value="${esc(ON.other[k])}" placeholder="${L('Nombre del banco', 'Bank name')}" style="margin-top:6px">` : ''}</label>`;
+const bankSel = (k, label) => `<label class="f">${label}<select class="inp" data-onb="${k}">${(ON.country === 'es' ? BANKS_ES : BANKS).map(b => `<option ${ON.banks[k] === b ? 'selected' : ''}>${b}</option>`).join('')}<option value="__other" ${ON.banks[k] === '__other' ? 'selected' : ''}>${L('Otro…', 'Other…')}</option></select>${ON.banks[k] === '__other' ? `<input class="inp" data-onbo="${k}" value="${esc(ON.other[k])}" placeholder="${L('Nombre del banco', 'Bank name')}" style="margin-top:6px">` : ''}</label>`;
 const onSeg = (path, opts) => { const [a, b] = path.split('.'), cur = String(b ? ON[a][b] : ON[a]); return `<div class="seg">${opts.map(([v, l]) => `<button class="${cur === String(v) ? 'on' : ''}" data-act="onSet" data-arg="${path}|${v}">${l}</button>`).join('')}</div>`; };
 const onInp = (path, label, ph = '', num = true) => { const [a, b] = path.split('.'); return `<label class="f">${label}<input class="inp ${num ? 'num' : ''}" ${num ? 'inputmode="decimal"' : ''} data-onx="${path}" value="${esc(ON[a][b])}" placeholder="${esc(ph)}"></label>`; };
 const ONSTEPS = () => [L('Tú', 'You'), L('Fijos', 'Fixed'), L('Presupuestos', 'Budgets'), L('Bancos', 'Banks'), L('Lo que tienes', 'What you have'), L('Objetivos', 'Goals')];
@@ -2868,16 +2875,18 @@ V.setup = () => {
   const tyStart = `${taxYearOf(curKey())}-04`, fpOpts = []; for (let k = tyStart; k <= addKey(curKey(), 2); k = addKey(k, 1)) fpOpts.push(k);
   let body = '';
   if (onStep === 0) body = `
+    <div class="f">${L('¿Dónde vives y cobras?', 'Where do you live and get paid?')}<div class="seg" data-noi18n><button class="${ON.country === 'uk' ? 'on' : ''}" data-act="onCountry" data-arg="uk">🇬🇧 ${L('Reino Unido', 'United Kingdom')}</button><button class="${ON.country === 'es' ? 'on' : ''}" data-act="onCountry" data-arg="es">🇪🇸 ${L('España', 'Spain')}</button></div>
+    ${ON.country === 'es' ? `<p class="xs mute" style="margin-top:6px">${L('Todo irá en euros. Por ahora pon tu sueldo neto (lo que te llega al banco).', 'Everything will be in euros. For now, enter your net pay (what reaches your bank).')}</p>` : ''}</div>
     <label class="f">${L('¿Cómo te llamas?', 'What\'s your name?')}<input class="inp" data-on="name" value="${esc(ON.name)}" autocomplete="given-name"></label>
-    <div class="f">${L('¿Cómo quieres poner tu sueldo?', 'How do you want to enter your salary?')}
-      <div class="seg"><button class="${ON.mode === 'uk' ? 'on' : ''}" data-act="onMode" data-arg="uk">${L('Bruto anual (Reino Unido)', 'Gross yearly (UK)')}</button><button class="${ON.mode === 'net' ? 'on' : ''}" data-act="onMode" data-arg="net">${L('Neto al mes', 'Net per month')}</button></div></div>
+    ${ON.country === 'es' ? '' : `<div class="f">${L('¿Cómo quieres poner tu sueldo?', 'How do you want to enter your salary?')}
+      <div class="seg"><button class="${ON.mode === 'uk' ? 'on' : ''}" data-act="onMode" data-arg="uk">${L('Bruto anual (Reino Unido)', 'Gross yearly (UK)')}</button><button class="${ON.mode === 'net' ? 'on' : ''}" data-act="onMode" data-arg="net">${L('Neto al mes', 'Net per month')}</button></div></div>`}
     ${ON.mode === 'uk' ? `<label class="f">${L('Sueldo bruto anual (£)', 'Gross yearly salary (£)')}<input class="inp num" inputmode="decimal" data-on="gross" value="${esc(ON.gross)}" placeholder="32000"></label>
       <label class="f">${L('Pensión de empresa: % que pones tú', 'Workplace pension: % you pay in')}<input class="inp num" inputmode="decimal" data-on="pension" value="${esc(ON.pension)}" placeholder="5"></label>
       <p class="xs mute">${L('Calculo yo el impuesto, la National Insurance y la pensión. Si tienes préstamo de estudiante u otros descuentos en la nómina, elige «Neto al mes» para que cuadre al céntimo.', 'I\'ll work out tax, National Insurance and your pension. If you have a student loan or other deductions on your payslip, choose "Net per month" so it matches to the penny.')}</p>
       <div class="f">${L('¿Empezaste este trabajo después del 6 de abril de este año fiscal?', 'Did you start this job after 6 April this tax year?')}${onSeg('started', [[false, L('No', 'No')], [true, L('Sí', 'Yes')]])}</div>
       ${ON.started ? `<div class="grid2"><label class="f">${L('Mes de tu primera nómina', 'Month of your first payslip')}<select class="inp" data-on="firstPay">${fpOpts.map(k => `<option value="${k}" ${k === ON.firstPay ? 'selected' : ''}>${keyLabel(k)}</option>`).join('')}</select></label><label class="f">${L('Lo que ganaste antes desde abril (£)', 'What you earned before, since April (£)')}<input class="inp num" inputmode="decimal" data-on="prevTax" value="${esc(ON.prevTax)}" placeholder="0"></label></div>
       <p class="xs mute">${L('Con esto calculo bien el impuesto de tus primeros meses, que suele ser más bajo.', 'This lets me work out the tax on your first months correctly, which is usually lower.')}</p>` : ''}`
-    : `<div class="grid2"><label class="f">${L('Lo que te llega al mes', 'What you receive per month')}<input class="inp num" inputmode="decimal" data-on="net" value="${esc(ON.net)}" placeholder="2200"></label><label class="f">${L('Moneda', 'Currency')}<select class="inp" data-on="cur"><option value="GBP" ${ON.cur === 'GBP' ? 'selected' : ''}>£ ${L('Libras', 'Pounds')}</option><option value="EUR" ${ON.cur === 'EUR' ? 'selected' : ''}>€ Euros</option></select></label></div>
+    : ON.country === 'es' ? `<label class="f">${L('Lo que te llega al mes (€)', 'What you receive per month (€)')}<input class="inp num" inputmode="decimal" data-on="net" value="${esc(ON.net)}" placeholder="1800"></label>` : `<div class="grid2"><label class="f">${L('Lo que te llega al mes', 'What you receive per month')}<input class="inp num" inputmode="decimal" data-on="net" value="${esc(ON.net)}" placeholder="2200"></label><label class="f">${L('Moneda', 'Currency')}<select class="inp" data-on="cur"><option value="GBP" ${ON.cur === 'GBP' ? 'selected' : ''}>£ ${L('Libras', 'Pounds')}</option><option value="EUR" ${ON.cur === 'EUR' ? 'selected' : ''}>€ Euros</option></select></label></div>
       ${ON.cur === 'EUR' ? `<p class="xs mute">${L('La app trabaja en libras: convierto tu sueldo al cambio del día.', 'The app works in pounds: I convert your salary at today\'s rate.')}</p>` : ''}`}
     <label class="f">${L('Día del mes en que cobras', 'Day of the month you get paid')}<input class="inp num" inputmode="numeric" data-on="payday" value="${esc(ON.payday)}"></label>
     <div class="card flat row between"><span class="small mute b">${L('Neto al mes', 'Net per month')}</span><b class="num" data-ontot="net">${net > 0 ? money0(net) : '—'}</b></div>`;
@@ -2897,8 +2906,8 @@ V.setup = () => {
     ${bankSel('spend', L('Con la que gastas en el día a día', 'Your everyday spending card'))}
     ${bankSel('save', L('Donde ahorras', 'Where you save'))}
     ${bankSel('invest', L('Donde inviertes (o invertirás)', 'Where you invest (or will)'))}
-    <label class="f">${L('Cuenta en euros (opcional)', 'Euro account (optional)')}<select class="inp" data-on="eurBank"><option value="__none" ${ON.eurBank === '__none' ? 'selected' : ''}>${L('No tengo', 'I don\'t have one')}</option>${EUR_OPTS.map(b => `<option ${ON.eurBank === b ? 'selected' : ''}>${b}</option>`).join('')}<option value="__other" ${ON.eurBank === '__other' ? 'selected' : ''}>${L('Otro…', 'Other…')}</option></select>${ON.eurBank === '__other' ? `<input class="inp" data-on="eurOther" value="${esc(ON.eurOther)}" placeholder="${L('Nombre del banco', 'Bank name')}" style="margin-top:6px">` : ''}</label>
-    <p class="xs mute">${L('Si tienes ahorros en euros, la app los suma a tu patrimonio y te avisa de cuándo conviene cambiar libras a euros.', 'If you have savings in euros, the app adds them to your net worth and tells you when it\'s a good time to change pounds to euros.')}</p>`;
+    ${ON.country === 'es' ? '' : `<label class="f">${L('Cuenta en euros (opcional)', 'Euro account (optional)')}<select class="inp" data-on="eurBank"><option value="__none" ${ON.eurBank === '__none' ? 'selected' : ''}>${L('No tengo', 'I don\'t have one')}</option>${EUR_OPTS.map(b => `<option ${ON.eurBank === b ? 'selected' : ''}>${b}</option>`).join('')}<option value="__other" ${ON.eurBank === '__other' ? 'selected' : ''}>${L('Otro…', 'Other…')}</option></select>${ON.eurBank === '__other' ? `<input class="inp" data-on="eurOther" value="${esc(ON.eurOther)}" placeholder="${L('Nombre del banco', 'Bank name')}" style="margin-top:6px">` : ''}</label>
+    <p class="xs mute">${L('Si tienes ahorros en euros, la app los suma a tu patrimonio y te avisa de cuándo conviene cambiar libras a euros.', 'If you have savings in euros, the app adds them to your net worth and tells you when it\'s a good time to change pounds to euros.')}</p>`}`;
   if (onStep === 4) body = `
     <p class="small mute">${L('Para empezar con tus fondos en su sitio. Si no tienes nada todavía, déjalo en blanco.', 'So your funds start in the right place. If you don\'t have anything yet, leave it blank.')}</p>
     ${onInp('have.save', L('Lo que tienes ahorrado ahora (£)', 'What you have saved right now (£)'), '0')}
@@ -2966,7 +2975,7 @@ function finishSetup() {
   const B = blank();
   const nm = {ahorro:L('Ahorro', 'Savings'), inversion:L('Inversión', 'Investing'), viajes:L('Viajes', 'Travel'), regalos:L('Regalos', 'Gifts'), margen:L('Margen', 'Buffer')};
   const uk = ON.mode === 'uk';
-  B.settings = {...B.settings, ready:true, name:ON.name.trim(), payday:clamp(Math.round(parseNum(ON.payday)) || 1, 1, 31), payMode:ON.mode, grossAnnual:uk ? parseNum(ON.gross) : 0, netMonthly:uk ? 0 : parseNum(ON.net), payCur:ON.cur, efTarget:parseNum(ON.ef) || 0, mainAcc:main, spendAcc:spend, autoB:true, pensionPct:uk ? (ON.pension === '' ? 5 : parseNum(ON.pension)) : 0, firstPay:uk && ON.started ? ON.firstPay : '', prevTaxable:uk && ON.started ? parseNum(ON.prevTax) : 0, onboarded:ymd(today()), tour:'todo'};
+  B.settings = {...B.settings, ready:true, country:ON.country, name:ON.name.trim(), payday:clamp(Math.round(parseNum(ON.payday)) || 1, 1, 31), payMode:ON.mode, grossAnnual:uk ? parseNum(ON.gross) : 0, netMonthly:uk ? 0 : parseNum(ON.net), payCur:ON.cur, efTarget:parseNum(ON.ef) || 0, mainAcc:main, spendAcc:spend, autoB:true, pensionPct:uk ? (ON.pension === '' ? 5 : parseNum(ON.pension)) : 0, firstPay:uk && ON.started ? ON.firstPay : '', prevTaxable:uk && ON.started ? parseNum(ON.prevTax) : 0, onboarded:ymd(today()), tour:'todo'};
   B.accounts = Object.values(acc).map(a => ({id:a.id, name:a.name, cur:a.cur, role:a.roles.join(' · ').replace(/^./, c => c.toUpperCase())}));
   B.funds = B.funds.filter(f => f.id !== 'eur' || eurAcc).map(f => f.id === 'eur'
     ? {...f, name:`Euros (${acc[eurAcc].name.replace(/ €$/, '')})`, account:eurAcc, balance:parseNum(ON.have.eur)}
@@ -2992,6 +3001,10 @@ function finishSetup() {
 }
 Object.assign(ACT, {
   onMode: el => { onKeep(); ON.mode = el.dataset.arg; render(); },
+  onCountry: el => { onKeep(); const c = el.dataset.arg; if (c === ON.country) return; ON.country = c;
+    if (c === 'es') { ON.mode = 'net'; ON.cur = 'EUR'; ON.eurBank = '__none'; ON.fixed = ON.fixed.filter(f => f.n !== 'Council Tax'); ON.fixed.forEach(f => { if (f.k === 'home' && /facturas|bills/i.test(f.n)) f.n = L('Facturas (luz, agua, gas)', 'Bills (electricity, water, gas)'); }); if (ON.trip.from === 'LON') ON.trip.from = 'MAD'; ON.banks = {main:'BBVA', spend:'BBVA', save:'ING', invest:'MyInvestor'}; }
+    else { ON.mode = 'uk'; ON.cur = 'GBP'; if (!ON.fixed.some(f => f.n === 'Council Tax')) ON.fixed.splice(2, 0, {k:'home', n:'Council Tax', a:'', d:1}); if (ON.trip.from === 'MAD') ON.trip.from = 'LON'; ON.banks = {main:'Monzo', spend:'Revolut', save:'Monzo', invest:'Trading 212'}; }
+    render(); },
   onSet: el => { onKeep(); const [p, v] = el.dataset.arg.split('|'), [a, b] = p.split('.'), val = v === 'true' ? true : v === 'false' ? false : v; if (b) ON[a][b] = val; else ON[a] = val; render(); },
   onAddFixed: () => { onKeep(); ON.fixed.push({k:'other', n:'', a:'', d:1}); render(); },
   onDelFixed: el => { onKeep(); ON.fixed.splice(+el.dataset.arg, 1); render(); },
@@ -3019,7 +3032,7 @@ function tourSteps() {
     {go:'inicio', sel:'#ramonBtn', t:L('Y aquí estoy yo. Escríbeme o háblame: «cena 45 el viernes y taxi 12». También leo el extracto CSV de tu banco sin duplicar nada. Entiendo español e inglés.', 'And here I am. Type or talk to me: "dinner 45 on Friday and taxi 12". I can also read your bank\'s CSV statement without duplicating anything. I understand English and Spanish.')},
     {go:'gastos', sel:'#tabs [data-go="gastos"]', t:L('En Gastos están tus presupuestos y tus gastos fijos. Los presupuestos aprenden de lo que gastas de verdad y se ajustan solos cada mes.', 'Spending has your budgets and fixed costs. Budgets learn from what you really spend and adjust themselves every month.')},
     {go:'fondos', sel:'#tabs [data-go="fondos"]', t:L('En Fondos, cada libra tiene un trabajo: ahorro, inversión, viajes… Abajo ves la previsión de cuánto tendrás en cada uno.', 'In Funds, every pound has a job: savings, investing, travel… Further down you see a forecast of how much each one will have.')},
-    {go:'mercados', sel:'#tabs [data-go="mercados"]', t:L('En Mercados sigues la libra frente al euro, tus acciones y los grandes índices, con consejos de cuándo cambiar dinero.', 'Markets tracks the pound against the euro, your shares and the major indices, with tips on when to change money.')},
+    {go:'mercados', sel:'#tabs [data-go="mercados"]', t:ESP() ? L('En Mercados sigues tus acciones y los grandes índices de bolsa.', 'Markets tracks your shares and the major stock indices.') : L('En Mercados sigues la libra frente al euro, tus acciones y los grandes índices, con consejos de cuándo cambiar dinero.', 'Markets tracks the pound against the euro, your shares and the major indices, with tips on when to change money.')},
     {go:'inicio', sel:'#top [data-go="revision"]', t:L('Revisión mantiene el plan al día: el domingo apuntas la semana, el día de cobro confirmas la nómina y a fin de mes cierras. Te mando avisos si los activas.', 'Review keeps the plan up to date: on Sunday you log the week, on payday you confirm your pay, and at month end you close it. I\'ll send reminders if you turn them on.')},
     {go:'inicio', sel:'#top [data-act="more"]', t:L('Aquí tienes más herramientas: tickets y garantías, simulador, viajes, patrimonio… y Ajustes, donde puedes cambiar el idioma o volver a ver este tutorial.', 'Here you\'ll find more tools: receipts and warranties, simulator, trips, net worth… and Settings, where you can change the language or watch this tour again.')},
     {go:'inicio', pose:'celebrando', t:L('¡Ya está! Empieza apuntando tu primer gasto o diciéndome lo que has gastado hoy.', 'That\'s it! Start by logging your first expense or telling me what you spent today.'), end:true},
@@ -3063,6 +3076,18 @@ function tourPlace() {
   const below = r.bottom + 14 + bub.offsetHeight < innerHeight - 8 && r.top < innerHeight / 2;
   bub.style.top = (below ? r.bottom + 14 : Math.max(10, r.top - 14 - bub.offsetHeight)) + 'px';
 }
+
+/* ---------- Perfil España: todo en euros ---------- */
+function esFix(root) {
+  if (!ESP() || !root) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n;
+  const fx = t => t.replace(/£ ?(Libras|Pounds)/g, '€ Euros').replace(/\bCada libra\b/g, 'Cada euro').replace(/\bcada libra\b/g, 'cada euro').replace(/\bEvery pound\b/g, 'Every euro').replace(/\bevery pound\b/g, 'every euro').replace(/\(£\)/g, '(€)').replace(/£/g, '€').replace(/\blibras\b/g, 'euros').replace(/\bLibras\b/g, 'Euros').replace(/\bpounds\b/g, 'euros').replace(/\bPounds\b/g, 'Euros');
+  while ((n = w.nextNode())) { if (/£|ibras|ounds/.test(n.nodeValue)) { const v = fx(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; } }
+  root.querySelectorAll?.('[placeholder]').forEach(e => { const p = e.getAttribute('placeholder'); if (/£|ibras|ounds/.test(p)) e.setAttribute('placeholder', fx(p)); });
+  root.querySelectorAll?.('select').forEach(sel => { const v = [...sel.options].map(o => o.value); if (v.includes('EUR') && v.includes('GBP') && v.length <= 3) { const l = sel.closest('label.f'); if (l && !l.hidden) l.hidden = true; } });
+  root.querySelectorAll?.('[data-c="EUR"]').forEach(b => { const g = b.closest('.seg'); if (g && !g.hidden) g.hidden = true; });
+}
+new MutationObserver(ms => { if (!ESP()) return; const seen = new Set(); ms.forEach(m => { const r = m.target.nodeType === 1 ? m.target : m.target.parentElement; if (r && !seen.has(r)) { seen.add(r); esFix(r); } }); }).observe(document.body, {childList:true, subtree:true, characterData:true});
 
 /* ---------- Arranque ---------- */
 if (!checkPlanLink()) {
