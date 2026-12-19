@@ -271,23 +271,83 @@ const ccaaOpts = sel => CCAA.map(([id, n]) => `<option value="${id}" ${(sel || '
 const scaleOn = (sc, b) => { let t = 0, lo = 0; for (const [hi, r] of sc) { if (b <= lo) break; t += (Math.min(b, hi) - lo) * r; lo = hi; } return t; };
 const margOn = (sc, b) => (sc.find(([hi]) => b <= hi) || sc[sc.length - 1])[1];
 const esGrossNow = () => { const s = S.settings; return s.payMode === 'es' ? +s.grossAnnual || 0 : esGrossFromNet(toGBP(+s.netMonthly || 0, s.payCur || 'EUR'), +s.pagas || 12); };
-function esRenta(o) {
-  const G = +o.G || 0, kids = Math.max(0, Math.round(+o.kids || 0)), kids3 = Math.min(kids, Math.max(0, Math.round(+o.kids3 || 0))), c = ccaaOf(o.ccaa);
-  const ss = 12 * ES.ss * Math.min(G / 12, ES.ssMax), rn = Math.max(0, G - ss), red = esRed(rn), pp = Math.min(1500, Math.max(0, +o.pp || 0));
-  const base = Math.max(0, rn - ES.gastos - red - pp);
-  const dm = [2400, 2700, 4000, 4500], desc = (Array.from({length:kids}, (_, i) => dm[Math.min(i, 3)]).reduce((a, b) => a + b, 0) + 2800 * kids3) * .5;
-  const aut = c[2] || GEN_AUT, minE = ES.minP + desc, minA = c[3] + desc;
-  const cE = Math.max(0, scaleOn(EST_B, base) - scaleOn(EST_B, Math.min(minE, base))), cA = Math.max(0, scaleOn(aut, base) - scaleOn(aut, Math.min(minA, base)));
-  const sav = Math.max(0, +o.sav || 0), cS = scaleOn(SAV_B, sav);
-  let cuota = cE + cA + cS; const ded = c[0] === 'ceu' ? cuota * .6 : 0; cuota -= ded;
-  const ret = Math.max(0, +o.ret || 0) + sav * .19;
-  return {G, ss, rn, red, pp, base, cE, cA, cS, ded, cuota, ret, result:cuota - ret, marg:margOn(EST_B, base) + margOn(aut, base), sav, oblig:G > 22000 || sav > 1600};
+/* ---------- Renta España: motor completo (normativa 2025, aplicada a 2026) ---------- */
+// Deducción autonómica por alquiler de vivienda habitual (Manual práctico Renta 2025, AEAT). lim: [individual, conjunta] sobre base imponible general + ahorro; minus: restar mínimo personal y familiar.
+const RENT_AUT = {
+  and:{lim:[25000, 30000], r:[[.15, 1200, 'Menor de 35 o mayor de 65, víctima de violencia o con discapacidad', 'Under 35 or over 65, victim of violence or with a disability'], [.15, 1500, 'Con discapacidad', 'With a disability']]},
+  ast:{lim:[35000, 45000], r:[[.10, 500, 'Cualquier inquilino', 'Any tenant'], [.30, 1500, 'Hasta 35 años, familia numerosa o monoparental, víctima de violencia o municipio en riesgo de despoblación', 'Up to 35, large or single-parent family, victim of violence or depopulated municipality']]},
+  bal:{lim:[33000, 52800], r:[[.15, 530, 'Menor de 36, o mayor de 65 sin actividad laboral', 'Under 36, or over 65 not working'], [.20, 650, 'Menor de 30, discapacidad ≥33 %, familia numerosa o monoparental con 2+ hijos, o autónomo', 'Under 30, disability ≥33%, large or single-parent family with 2+ children, or self-employed']]},
+  can:{lim:[46455, 61770], r:[[.24, 740, 'Cualquier inquilino con contrato de 1 año o más', 'Any tenant with a lease of 1 year or more'], [.24, 760, 'Menor de 40 o de 75 años o más', 'Under 40, or 75 or over']]},
+  cnt:{ratio:.10, r:[[.10, 300, 'Menor de 36, 65 o más, o discapacidad ≥65 % (el alquiler debe superar el 10 % de tus ingresos)', 'Under 36, 65 or over, or disability ≥65% (rent must exceed 10% of your income)', 600]]},
+  cyl:{lim:[18900, 31500], minus:true, r:[[.20, 459, 'Menor de 36', 'Under 36'], [.25, 612, 'Menor de 36 en municipio de hasta 10.000 habitantes', 'Under 36 in a town of up to 10,000 people']]},
+  clm:{lim:[12500, 25000], minus:true, r:[[.15, 500, 'Menor de 36', 'Under 36'], [.20, 612, 'Menor de 36 en municipio pequeño (hasta 2.500 habitantes, o 10.000 alejado)', 'Under 36 in a small town']]},
+  cat:{lim:[30000, 45000], minus:true, r:[[.10, 500, '35 o menos, 183+ días en paro, discapacidad ≥65 % o viudo/a de 65 o más', '35 or under, 183+ days unemployed, disability ≥65% or widowed 65+', 1000], [.10, 1000, 'Familia numerosa o monoparental', 'Large or single-parent family']]},
+  val:{phase:[27000, 44000], r:[[.20, 800, 'Cualquier inquilino con contrato de 1 año o más', 'Any tenant with a lease of 1 year or more'], [.25, 950, 'Cumples una: 35 o menos, discapacidad o víctima de violencia de género', 'One of: 35 or under, disability, or gender-violence victim'], [.30, 1100, 'Cumples dos o más de esas condiciones', 'Two or more of those conditions']]},
+  ext:{lim:[28000, 45000], r:[[.30, 1000, 'Menor de 36, familia numerosa o discapacidad ≥65 %', 'Under 36, large family or disability ≥65%'], [.30, 1500, 'Lo anterior, en municipio de menos de 3.000 habitantes', 'As above, in a town under 3,000 people']]},
+  gal:{lim:[22000, 22000], r:[[.10, 300, '35 o menos (contrato desde 2003 y fianza depositada)', '35 or under (lease since 2003, deposit lodged)'], [.20, 600, '35 o menos con 2 o más hijos menores', '35 or under with 2+ children under 18']]},
+  mad:{lim:[26414.22, 37322.2], ratio:.20, r:[[.30, 1237.2, 'Menor de 40, con la fianza depositada (el alquiler debe superar el 20 % de tus ingresos)', 'Under 40, deposit lodged (rent must exceed 20% of your income)']]},
+  mur:{lim:[40000, 40000], minus:true, savMax:1800, r:[[.10, 300, '40 o menos, familia numerosa o discapacidad ≥65 %', '40 or under, large family or disability ≥65%']]},
+  rio:{lim:[18030, 30050], savMax:1800, r:[[.10, 300, 'Menor de 36', 'Under 36'], [.20, 400, 'Menor de 36 en municipio pequeño', 'Under 36 in a small town']]},
+};
+const workNet = (g, ss, cuotas, mov, other) => { const rn = Math.max(0, g - ss - Math.min(Math.max(0, cuotas), 500)); const red = other > 6500 ? 0 : esRed(rn); return {rn, red, net:Math.max(0, rn - ES.gastos - (mov ? 2000 : 0) - red)}; };
+function rentaCalc(P, joint) {
+  const c = ccaaOf(P.ccaa), aut = c[2] || GEN_AUT, n = x => Math.max(0, +x || 0);
+  const imput = n(P.vc) * (P.vcRev ? .011 : .02), rcm = n(P.rcm), gan = +P.gan || 0, other = rcm + Math.max(0, gan) + imput;
+  const wg = n(P.gross) + n(P.p2gross), wss = n(P.ss) + n(P.p2ss);
+  const w = workNet(wg, wss, n(P.cuotas), P.mov, other);
+  let sp = null; if (joint && P.estado === 'cas') { sp = workNet(n(P.sGross), n(P.sSS), 0, false, 0); }
+  const big = w.net + (sp ? sp.net : 0) + imput;
+  const ppLim = Math.min(10000, .3 * (w.rn + (sp ? sp.rn : 0))), pp = Math.min(ppLim, Math.min(n(P.pp), 1500) + Math.min(n(P.ppEmp), 8500));
+  const redConj = joint ? (P.estado === 'cas' ? 3400 : P.estado === 'mono' ? 2150 : 0) : 0;
+  const blg = Math.max(0, big - pp - redConj);
+  let sR = rcm, sG = gan; if (sR >= 0 && sG < 0) { const k = Math.min(-sG, sR * .25); sR -= k; sG = 0; } const bla = Math.max(0, sR + Math.max(0, sG));
+  const kids = Math.max(0, Math.round(+P.kids || 0)), kids3 = Math.min(kids, Math.max(0, Math.round(+P.kids3 || 0)));
+  const dm = [2400, 2700, 4000, 4500], share = joint || P.estado === 'mono' || P.share === 'full' ? 1 : .5;
+  const desc = (Array.from({length:kids}, (_, i) => dm[Math.min(i, 3)]).reduce((a, b) => a + b, 0) + 2800 * kids3) * share;
+  const age = P.age === '75' ? 2550 : P.age === '65' ? 1150 : 0;
+  const minE = ES.minP + age + desc, minA = c[3] + age + desc;
+  const part = (sc, m) => { const mg = Math.min(m, blg), ma = Math.min(m - mg, bla); return Math.max(0, scaleOn(sc, blg) - scaleOn(sc, mg)) + Math.max(0, scaleOn(SAV_B, bla) - scaleOn(SAV_B, ma)) / 2; };
+  const cE = part(EST_B, minE), cA = part(aut, minA), cint = cE + cA;
+  const bi = big + bla, bl = blg + bla;
+  // Deducciones
+  const hip = .15 * Math.min(n(P.mort), 9040);
+  const alq15 = P.rentPre15 && bi < 24107.2 ? .1005 * Math.min(n(P.rent), bi <= 17707.2 ? 9040 : 9040 - 1.4125 * (bi - 17707.2)) : 0;
+  const dB = Math.min(n(P.don), .1 * bl), don = .8 * Math.min(dB, 250) + (P.donRec ? .45 : .40) * Math.max(0, dB - 250);
+  let autR = 0, autNote = '';
+  const R = RENT_AUT[c[0]], ri = +P.rentRule;
+  if (R && n(P.rent) > 0 && ri > 0 && R.r[ri - 1]) {
+    const [pct, mx, , , mxJ] = R.r[ri - 1], base = R.minus ? bi - minE : bi, jj = joint ? 1 : 0;
+    let cap = joint && mxJ ? mxJ : mx;
+    if (R.lim && base > R.lim[jj]) { cap = 0; autNote = 'lim'; }
+    if (R.phase) { const t = R.phase[jj]; if (base > t + 3000) { cap = 0; autNote = 'lim'; } else if (base > t) cap *= 1 - (base - t) / 3000; }
+    if (R.savMax && bla > R.savMax) { cap = 0; autNote = 'lim'; }
+    if (R.ratio && n(P.rent) <= R.ratio * bi) { cap = 0; autNote = 'ratio'; }
+    autR = Math.min(pct * n(P.rent), cap);
+  }
+  const otherAut = n(P.otherAut);
+  let cliq = Math.max(0, cint - hip - alq15 - don - autR - otherAut);
+  const ceuta = c[0] === 'ceu' ? cliq * .6 : 0; cliq -= ceuta;
+  let smi = 0; const rit = n(P.gross) + n(P.p2gross);
+  if (rit < 18276 && other <= 6500) smi = Math.min(cliq, rit <= 16576 ? 340 : 340 - .2 * (rit - 16576));
+  const cres = cliq - smi;
+  const mat = P.matAnt ? 0 : Math.min(1200 * n(P.mat), wss) + Math.min(1000 * n(P.mat), n(P.matG));
+  const ret = n(P.ret) + n(P.p2ret) + n(P.sret) + (sp ? n(P.sRet) : 0);
+  const result = cres - mat - ret;
+  const marg = margOn(EST_B, blg) + margOn(aut, blg);
+  const oblig = wg > 22000 || (n(P.p2gross) > 1500 && wg > 15876) || rcm + Math.max(0, gan) > 1600 || imput > 1000;
+  return {joint, w, sp, imput, big, pp, redConj, blg, bla, minE, minA, cE, cA, cint, hip, alq15, don, autR, autNote, otherAut, ceuta, smi, cres, mat, ret, result, marg, oblig, wg, wss, G:wg, cuota:cres};
 }
-function rentaNow(over = {}) {
-  const s = S.settings, R = S.renta || {}, G = R.gross !== '' && R.gross != null ? +R.gross : esGrossNow();
-  const ret = R.ret !== '' && R.ret != null ? +R.ret : G * (s.payMode === 'es' ? esIrpf() : esTipo(G, s.kids, s.kids3)) / 100;
-  return esRenta({G, ret, pp:R.pp || 0, sav:R.sav || 0, kids:s.kids, kids3:s.kids3, ccaa:s.ccaa, ...over});
+function rentaInputs(over = {}) {
+  const s = S.settings, R = S.renta || {}, has = k => R[k] !== '' && R[k] != null, G = esGrossNow();
+  const est = {gross:!has('gross'), ss:!has('ss'), ret:!has('ret')};
+  const gross = has('gross') ? +R.gross : G;
+  const ss = has('ss') ? +R.ss : 12 * ES.ss * Math.min(gross / 12, ES.ssMax);
+  const ret = has('ret') ? +R.ret : gross * (s.payMode === 'es' && !has('gross') ? esIrpf() : esTipo(gross, s.kids, s.kids3)) / 100;
+  const sret = has('sret') ? +R.sret : .19 * Math.max(0, +R.rcm || 0);
+  return {...R, ccaa:s.ccaa, kids:s.kids, kids3:s.kids3, gross, ss, ret, sret, estado:R.estado || 'ind', est, ...over};
 }
+const rentaBest = (over = {}) => { const P = rentaInputs(over), ind = rentaCalc(P, false), jnt = P.estado !== 'ind' ? rentaCalc(P, true) : null; return {P, ind, jnt, best:jnt && jnt.result < ind.result ? jnt : ind}; };
+function rentaNow(over = {}) { const r = rentaBest(over).best; return over.G != null ? rentaCalc(rentaInputs({gross:over.G, ret:0}), false) : r; }
 const steadyNet = () => S.settings.payMode === 'es' ? esNormalNet() : payslip(addKey(S.settings.firstPay || curKey(), 30)).net;
 const incomeFor = key => S.cycles[key]?.income ?? payslip(key).net;
 
@@ -810,7 +870,7 @@ ${ESP() ? `<div class="card" style="display:grid;gap:12px"><div class="b">${L('T
     <button class="btn ghost" data-act="copyData">Copiar datos al portapapeles</button>
     <button class="btn danger" data-act="resetAll">Borrar todo</button>
   </div>
-  <p class="xs mute" style="text-align:center">RaMoney 3.0 · ${L('hecho para ti', 'made for you')}</p>
+  <p class="xs mute" style="text-align:center">RaMoney 3.1 · ${L('hecho para ti', 'made for you')}</p>
 </section>`;
 };
 
@@ -1720,7 +1780,7 @@ function moreSheet() {
   const G = [
     ['Herramientas', [['ramon', 'sub', 'Ramón', 'Tu asistente de gastos'], ['tickets', 'receipt', 'Tickets y garantías', 'Foto, gasto automático y plazos'], ['simulador', 'sim', 'Simulador', '¿Y si cambia el alquiler o llega el bonus?'], ['viajes', 'travel', 'Viajes', ESP() ? L('Tus escapadas y cuándo comprar', 'Your trips and when to book') : 'Vuelos a España y cuándo comprar'], ['practica', 'invest', 'Bolsa de práctica', 'Invierte RaPoints a precios reales']]],
     ['Tu dinero', [['cuentas', 'swap', 'Dónde está mi dinero', 'Cada cuenta y cada bote'], ['patrimonio', 'save', 'Patrimonio', ESP() ? L('Todo tu dinero en una cifra', 'All your money in one number') : 'Libras y euros en una cifra'], ['resumen', 'cal', 'Resumen anual', 'Tu año en números'], ['intereses', 'bulb', 'Intereses', 'Compara tu cuenta de ahorro'], ...(ESP() ? [] : [['pension', 'buffer', 'Pensión', 'Aportaciones y proyección']])]],
-    ESP() ? [L('España', 'Spain'), [['nomina', 'check', L('Comprobar nómina', 'Check payslip'), L('IRPF y Seguridad Social', 'IRPF and Social Security')], ['renta', 'cal', L('Simular la Renta', 'Tax return estimate'), L('A pagar o a devolver', 'To pay or to get back')], ['invertir', 'invest', L('Invertir en España', 'Investing in Spain'), L('Fondos indexados y planes de pensiones', 'Index funds and pension plans')]]] :
+    ESP() ? [L('España', 'Spain'), [['nomina', 'check', L('Comprobar nómina', 'Check payslip'), L('IRPF y Seguridad Social', 'IRPF and Social Security')], ['renta', 'cal', L('Tu Renta', 'Your tax return'), L('Calcúlala con tus datos reales', 'Work it out with your real figures')], ['invertir', 'invest', L('Invertir en España', 'Investing in Spain'), L('Fondos indexados y planes de pensiones', 'Index funds and pension plans')]]] :
     ['Reino Unido', [['nomina', 'check', 'Comprobar nómina', 'Código fiscal e impuestos'], ['isa', 'invest', 'ISA', 'Tu límite de 20.000 £'], ['credito', 'sub', 'Historial de crédito', 'Pasos para construirlo']]],
     ['App', [['avisos', 'cal', 'Notificaciones', 'Domingo, cierre y cobro'], ['seguridad', 'lock', 'Bloqueo', 'Huella o PIN'], ['copia', 'save', 'Copia cifrada', 'Guárdala en Google Drive'], ['ajustes', 'gear', 'Ajustes', 'Nómina, plan y datos']]],
   ];
@@ -1729,7 +1789,7 @@ function moreSheet() {
 
 /* ---------- Extras: render y acciones ---------- */
 function afterExtra(r) {
-  if (r === 'renta') $$('[data-rt]').forEach(i => i.onchange = () => { const k = i.dataset.rt; if (k === 'ccaa') S.settings.ccaa = i.value; else (S.renta ||= {})[k] = i.value.trim() === '' ? '' : parseNum(i.value); save(); render(); });
+  if (r === 'renta') { $$('[data-rt]').forEach(i => i.onchange = () => { const k = i.dataset.rt; if (k === 'ccaa') S.settings.ccaa = i.value; else (S.renta ||= {})[k] = i.tagName === 'SELECT' ? i.value : i.value.trim() === '' ? '' : parseNum(i.value); save(); const y = scrollY; render(); scrollTo(0, y); }); $$('[data-rsec]').forEach(d => d.ontoggle = () => { d.open ? RT_OPEN.add(d.dataset.rsec) : RT_OPEN.delete(d.dataset.rsec); }); }
   afterExtra2(r);
   afterRamon(r);
   if (r === 'tickets') fillImgs();
@@ -1885,28 +1945,67 @@ function esSlipResult(key, s) {
   ${ssD.has && Math.abs(ssD.d) > 3 ? insightHTML({tone:'info', icon:'bulb', title:L('La Seguridad Social no coincide', 'Social Security doesn\'t match'), body:L('Suele ser por horas extra, pluses o por cómo se prorratean las pagas extra en la base de cotización. Si la diferencia se repite, pregunta a RR. HH.', 'It\'s usually overtime, bonuses or how extra payments are spread in the contribution base. If it keeps happening, ask HR.')}) : ''}
   ${s.net && S.cycles[key]?.income == null ? `<button class="btn ghost" data-act="slipUse" data-arg="${key}">${L(`Usar ${money(+s.net, 'GBP', true)} como cobro de ${keyLabel(key)}`, `Use ${money(+s.net, 'GBP', true)} as ${keyLabel(key)} pay`)}</button>` : ''}`;
 }
+const RT_OPEN = new Set(['tu', 'trabajo']);
 V.renta = () => {
-  const s = S.settings, R = (S.renta ||= {}), r = rentaNow(), yr = new Date().getFullYear(), c = ccaaOf(s.ccaa);
-  const pay = r.result > 0, more = Math.max(0, 1500 - r.pp), saveMore = more > 0 ? rentaNow({pp:1500}) : null;
-  const inp = (k, label, ph) => `<label class="f">${label}<input class="inp num" inputmode="decimal" data-rt="${k}" value="${esc(R[k] ?? '')}" placeholder="${esc(ph)}"></label>`;
-  const row = (l, v, b) => `<tr><td>${l}</td><td class="${b ? 'b' : ''}" style="text-align:right">${money(v, 'GBP', true)}</td></tr>`;
+  const s = S.settings, R = (S.renta ||= {}), {P, ind, jnt, best} = rentaBest(), yr = new Date().getFullYear(), c = ccaaOf(s.ccaa), RA = RENT_AUT[c[0]];
+  const pay = best.result > 0, estL = [P.est.gross && L('bruto', 'gross'), P.est.ss && L('Seguridad Social', 'Social Security'), P.est.ret && L('retenciones', 'withholding')].filter(Boolean);
+  const inp = (k, label, ph, hint) => `<label class="f">${label}<input class="inp num" inputmode="decimal" data-rt="${k}" value="${esc(R[k] ?? '')}" placeholder="${esc(ph)}">${hint ? `<span class="xs mute" style="font-weight:400">${hint}</span>` : ''}</label>`;
+  const sel = (k, label, opts) => `<label class="f">${label}<select class="inp" data-rt="${k}">${opts.map(([v, t]) => `<option value="${v}" ${String(R[k] ?? '') === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  const yn = (k, label) => sel(k, label, [['', 'No'], ['1', L('Sí', 'Yes')]]);
+  const sec = (id, title, body) => `<details class="card" data-rsec="${id}" ${RT_OPEN.has(id) ? 'open' : ''} style="display:block"><summary class="b" style="cursor:pointer">${title}</summary><div style="display:grid;gap:12px;margin-top:12px">${body}</div></details>`;
+  const row = (l, v, b) => Math.abs(v) < .005 && !b ? '' : `<tr><td>${l}</td><td class="${b ? 'b' : ''}" style="text-align:right">${money(v, 'GBP', true)}</td></tr>`;
+  const e0 = rentaInputs();
   return `<section class="view">
-  <div><h1 class="page-title">${L('Simular la Renta', 'Tax return estimate')}</h1><p class="page-sub">${L(`Lo que te saldría en la declaración de ${yr} (se presenta de abril a junio de ${yr + 1}).`, `What your ${yr} tax return would come to (filed April to June ${yr + 1}).`)}</p></div>
-  <div class="hero"><div class="label">${pay ? L('Te saldría a pagar', 'You would pay') : L('Te saldría a devolver', 'You would get back')}</div><div class="big num">${money(Math.abs(r.result))}</div><div class="label">${L('Con lo que te retienen en la nómina y la escala de', 'With what your payslip withholds and the scale of')} <span data-noi18n>${s.ccaa ? c[1] : L('la media de comunidades', 'the regional average')}</span></div></div>
-  <div class="card" style="display:grid;gap:12px">
-    <label class="f">${L('Comunidad donde vives', 'Region where you live')}<select class="inp" data-rt="ccaa" data-noi18n>${ccaaOpts(s.ccaa)}</select></label>
-    <div class="grid2">${inp('gross', L('Bruto del año (€)', 'Gross for the year (€)'), round2(esGrossNow()))}${inp('ret', L('Retenciones IRPF del año (€)', 'IRPF withheld in the year (€)'), Math.round(r.ret - r.sav * .19))}</div>
-    <div class="grid2">${inp('pp', L('Plan de pensiones (€ aportados)', 'Pension plan (€ paid in)'), '0')}${inp('sav', L('Intereses, dividendos y ganancias (€)', 'Interest, dividends and gains (€)'), '0')}</div>
-    <p class="xs mute">${L('Si no rellenas algo, uso lo que ya sabe la app de tu nómina. Las retenciones exactas salen en el certificado de tu empresa o en tus datos fiscales de la Agencia Tributaria.', 'Anything you leave blank comes from what the app knows about your pay. The exact withholding is on your employer\'s certificate or your Tax Agency tax data.')}</p>
-  </div>
-  <div class="card scroll"><table class="t"><tbody>
-    ${row(L('Bruto', 'Gross'), r.G)}${row(L('Seguridad Social', 'Social Security'), -r.ss)}${row(L('Gastos y reducción por trabajo', 'Work expenses and reduction'), -(ES.gastos + r.red))}${r.pp ? row(L('Plan de pensiones', 'Pension plan'), -r.pp) : ''}${row(L('Base liquidable', 'Taxable base'), r.base, true)}
-    ${row(L('Cuota estatal', 'State tax'), r.cE)}${row(L('Cuota autonómica', 'Regional tax'), r.cA)}${r.cS ? row(L('Cuota del ahorro', 'Savings tax'), r.cS) : ''}${r.ded ? row(L('Deducción Ceuta y Melilla (60 %)', 'Ceuta and Melilla deduction (60%)'), -r.ded) : ''}
-    ${row(L('Total impuesto', 'Total tax'), r.cuota, true)}${row(L('Ya retenido', 'Already withheld'), -r.ret)}${row(pay ? L('A pagar', 'To pay') : L('A devolver', 'To get back'), Math.abs(r.result), true)}
+  <div><h1 class="page-title">${L('Tu Renta', 'Your tax return')}</h1><p class="page-sub">${L(`Declaración de ${yr}, que se presenta de abril a junio de ${yr + 1}. Con tus datos reales, el cálculo sigue paso a paso el de la Agencia Tributaria.`, `${yr} return, filed April to June ${yr + 1}. With your real figures, it follows the Tax Agency's calculation step by step.`)}</p></div>
+  <div class="hero"><div class="label">${pay ? L('Te sale a pagar', 'You pay') : L('Te sale a devolver', 'You get back')}${jnt ? (best.joint ? L(' (conjunta)', ' (joint)') : L(' (individual)', ' (individual)')) : ''}</div><div class="big num">${money(Math.abs(best.result))}</div><div class="label">${estL.length ? L(`Aún con datos estimados: ${estL.join(', ')}`, `Still using estimates for: ${estL.join(', ')}`) : L('Con los datos que has puesto', 'With the figures you entered')}</div></div>
+  ${estL.length ? insightHTML({tone:'warn', icon:'alert', title:L('Para que sea fiable, pon tus cifras reales', 'For a reliable result, enter your real figures'), body:L('Están en el certificado de retenciones que te da tu empresa o en tus datos fiscales de Renta Web (apartado «Rendimientos del trabajo»): íntegros, Seguridad Social y retenciones.', 'They are on the withholding certificate from your employer or in your tax data on Renta Web ("Rendimientos del trabajo"): gross, Social Security and withholding.')}) : ''}
+  ${jnt ? insightHTML({tone:'info', icon:'bulb', title:best.joint ? L(`Te conviene la conjunta: ${money(ind.result - jnt.result)} mejor`, `Joint is better for you: ${money(ind.result - jnt.result)} less`) : L('Te conviene la individual', 'Individual is better for you'), body:L(`Individual: ${ind.result > 0 ? 'pagas' : 'te devuelven'} ${money(Math.abs(ind.result))}. Conjunta: ${jnt.result > 0 ? 'pagas' : 'te devuelven'} ${money(Math.abs(jnt.result))}.`, `Individual: ${ind.result > 0 ? 'you pay' : 'you get back'} ${money(Math.abs(ind.result))}. Joint: ${jnt.result > 0 ? 'you pay' : 'you get back'} ${money(Math.abs(jnt.result))}.`)}) : ''}
+  ${sec('tu', L('1. Tú y tu familia', '1. You and your family'), `
+    <label class="f">${L('Comunidad donde vivías el 31 de diciembre', 'Region you lived in on 31 December')}<select class="inp" data-rt="ccaa" data-noi18n>${ccaaOpts(s.ccaa)}</select></label>
+    ${sel('age', L('Edad a 31 de diciembre', 'Age on 31 December'), [['', L('Menos de 65', 'Under 65')], ['65', L('De 65 a 74', '65 to 74')], ['75', L('75 o más', '75 or over')]])}
+    ${sel('estado', L('Situación', 'Situation'), [['ind', L('Soltero/a, o casado/a declarando por separado', 'Single, or married filing separately')], ['cas', L('Casado/a (comparar con la conjunta)', 'Married (compare with joint)')], ['mono', L('Madre o padre solo con hijos (comparar con la conjunta)', 'Single parent with children (compare with joint)')]])}
+    ${P.estado === 'cas' ? `<div class="grid2">${inp('sGross', L('Bruto de tu pareja (€)', 'Partner\'s gross (€)'), '0')}${inp('sSS', L('Su Seguridad Social (€)', 'Their Social Security (€)'), '0')}</div>${inp('sRet', L('Sus retenciones (€)', 'Their withholding (€)'), '0')}` : ''}
+    <p class="xs mute">${L(`Hijos: ${s.kids || 0} (menores de 3: ${s.kids3 || 0}). Se cambian en Ajustes.`, `Children: ${s.kids || 0} (under 3: ${s.kids3 || 0}). Change them in Settings.`)}</p>
+    ${+s.kids > 0 && P.estado === 'ind' ? sel('share', L('¿Los hijos cuentan también para tu ex o tu pareja?', 'Do the children also count for your ex or partner?'), [['', L('Sí, a medias', 'Yes, half each')], ['full', L('No, solo para mí', 'No, only me')]]) : ''}`)}
+  ${sec('trabajo', L('2. Tu trabajo (certificado de retenciones)', '2. Your job (withholding certificate)'), `
+    <div class="grid2">${inp('gross', L('Rendimientos íntegros (€)', 'Gross earnings (€)'), round2(e0.gross), L('Incluye la retribución en especie', 'Includes benefits in kind'))}${inp('ss', L('Seguridad Social (€)', 'Social Security (€)'), round2(e0.ss))}</div>
+    <div class="grid2">${inp('ret', L('Retenciones IRPF (€)', 'IRPF withheld (€)'), round2(e0.ret))}${inp('cuotas', L('Sindicato o colegio obligatorio (€)', 'Union or professional body (€)'), '0')}</div>
+    ${yn('mov', L('¿Te mudaste de ciudad este año o el anterior por un nuevo trabajo? (+2.000 € de gastos)', 'Did you move city this year or last for a new job? (+€2,000 expenses)'))}
+    <p class="small b" style="margin:4px 0 -4px">${L('Segundo pagador o paro (SEPE)', 'Second payer or unemployment benefit')}</p>
+    <div class="grid2">${inp('p2gross', L('Íntegros (€)', 'Gross (€)'), '0')}${inp('p2ss', L('Seguridad Social (€)', 'Social Security (€)'), '0')}</div>${inp('p2ret', L('Retenciones (€)', 'Withholding (€)'), '0')}`)}
+  ${sec('ahorro', L('3. Ahorro e inversiones', '3. Savings and investments'), `
+    <div class="grid2">${inp('rcm', L('Intereses y dividendos (€)', 'Interest and dividends (€)'), '0')}${inp('gan', L('Ganancia o pérdida al vender (€)', 'Gain or loss on sales (€)'), '0', L('En negativo si perdiste', 'Negative if you lost'))}</div>
+    ${inp('sret', L('Retenciones del ahorro (€)', 'Withholding on savings (€)'), round2(e0.sret), L('El banco suele retener un 19 % de los intereses', 'Banks usually withhold 19% of interest'))}`)}
+  ${sec('casa', L('4. Vivienda', '4. Home'), `
+    ${inp('rent', L('Alquiler de tu vivienda pagado en el año (€)', 'Rent you paid for your home this year (€)'), '0')}
+    ${RA ? sel('rentRule', L(`Deducción de ${c[1]} por alquiler`, `${c[1]} rent deduction`), [['0', L('No cumplo los requisitos', 'I don\'t qualify')], ...RA.r.map((x, i) => [i + 1, `${Math.round(x[0] * 100)} %, ${L('máx.', 'max')} ${money(x[1], 'GBP')}: ${L(x[2], x[3])}`])]) : `<p class="xs mute">${s.ccaa ? L('Tu comunidad no tiene una deducción general por alquiler.', 'Your region has no general rent deduction.') : L('Elige tu comunidad para ver su deducción por alquiler.', 'Choose your region to see its rent deduction.')}</p>`}
+    ${best.autNote === 'lim' ? `<p class="xs" style="color:var(--bad)">${L('Tus ingresos superan el límite de tu comunidad para esta deducción.', 'Your income is above your region\'s limit for this deduction.')}</p>` : best.autNote === 'ratio' ? `<p class="xs" style="color:var(--bad)">${L('El alquiler no llega al mínimo de tus ingresos que exige tu comunidad.', 'Your rent is below the share of income your region requires.')}</p>` : ''}
+    ${yn('rentPre15', L('¿Tu contrato de alquiler es anterior a 2015?', 'Is your lease from before 2015?'))}
+    ${inp('mort', L('Hipoteca de vivienda comprada antes de 2013: pagado en el año (€)', 'Mortgage on a home bought before 2013: paid this year (€)'), '0')}
+    <div class="grid2">${inp('vc', L('Valor catastral de otras viviendas tuyas sin alquilar (€)', 'Cadastral value of other homes you own, not rented (€)'), '0')}${sel('vcRev', L('¿Revisado desde 1994?', 'Revised since 1994?'), [['1', L('Sí (1,1 %)', 'Yes (1.1%)')], ['', L('No (2 %)', 'No (2%)')]])}</div>`)}
+  ${sec('otros', L('5. Plan de pensiones, donativos y familia', '5. Pension plan, donations and family'), `
+    <div class="grid2">${inp('pp', L('Tus aportaciones a planes de pensiones (€)', 'Your pension plan contributions (€)'), '0')}${inp('ppEmp', L('Lo que aportó tu empresa (€)', 'What your employer paid in (€)'), '0')}</div>
+    <div class="grid2">${inp('don', L('Donativos a ONG (€)', 'Donations to charities (€)'), '0')}${yn('donRec', L('¿A la misma ONG 3 años seguidos?', 'Same charity 3 years running?'))}</div>
+    ${+s.kids3 > 0 ? `<div class="grid2">${inp('mat', L('Hijos menores de 3 (si eres madre y trabajas)', 'Children under 3 (working mothers)'), '0')}${inp('matG', L('Guardería pagada (€)', 'Nursery fees paid (€)'), '0')}</div>${yn('matAnt', L('¿Ya cobras los 100 € al mes por adelantado?', 'Do you already get €100 a month in advance?'))}` : ''}
+    ${inp('otherAut', L('Otras deducciones de tu comunidad (€)', 'Other regional deductions (€)'), '0', L('Nacimiento, estudios, gimnasio… según tu comunidad', 'Births, studies, gym… depending on your region'))}`)}
+  <div class="card scroll"><div class="b" style="margin-bottom:6px">${L('Así sale', 'How it works out')}${jnt ? (best.joint ? L(' (conjunta)', ' (joint)') : L(' (individual)', ' (individual)')) : ''}</div><table class="t"><tbody>
+    ${row(L('Rendimiento neto del trabajo', 'Net employment income'), best.w.net + (best.sp ? best.sp.net : 0))}${row(L('Imputación de inmuebles', 'Imputed property income'), best.imput)}${row(L('Plan de pensiones', 'Pension plan'), -best.pp)}${row(L('Reducción por conjunta', 'Joint filing reduction'), -best.redConj)}
+    ${row(L('Base liquidable general', 'General taxable base'), best.blg, true)}${row(L('Base del ahorro', 'Savings base'), best.bla)}${row(L('Mínimo personal y familiar', 'Personal and family allowance'), best.minE)}
+    ${row(L('Cuota estatal', 'State tax'), best.cE)}${row(L('Cuota autonómica', 'Regional tax'), best.cA)}${row(L('Cuota íntegra', 'Gross tax'), best.cint, true)}
+    ${row(L('Deducción por alquiler de tu comunidad', 'Regional rent deduction'), -best.autR)}${row(L('Alquiler anterior a 2015', 'Pre-2015 lease'), -best.alq15)}${row(L('Hipoteca anterior a 2013', 'Pre-2013 mortgage'), -best.hip)}${row(L('Donativos', 'Donations'), -best.don)}${row(L('Otras autonómicas', 'Other regional'), -best.otherAut)}${row(L('Ceuta y Melilla (60 %)', 'Ceuta and Melilla (60%)'), -best.ceuta)}
+    ${row(L('Deducción para sueldos bajos', 'Low-salary deduction'), -best.smi)}${row(L('Cuota resultante', 'Resulting tax'), best.cres, true)}${row(L('Deducción por maternidad', 'Maternity deduction'), -best.mat)}${row(L('Retenciones ya pagadas', 'Tax already withheld'), -best.ret)}
+    ${row(pay ? L('A pagar', 'To pay') : L('A devolver', 'To get back'), Math.abs(best.result), true)}
   </tbody></table></div>
-  ${saveMore ? insightHTML({tone:'info', icon:'bulb', title:L(`Aportando ${money(more)} más a un plan de pensiones pagarías ${money(r.cuota - saveMore.cuota)} menos`, `Paying ${money(more)} more into a pension plan would cut your tax by ${money(r.cuota - saveMore.cuota)}`), body:L(`Tiene que estar aportado antes del 31 de diciembre. A cambio, ese dinero queda bloqueado hasta la jubilación. Tu tipo marginal es de un ${Math.round(r.marg * 100)} %.`, `It must be paid in by 31 December. In exchange, that money is locked until retirement. Your marginal rate is about ${Math.round(r.marg * 100)}%.`)}) : ''}
-  ${!r.oblig ? insightHTML({tone:'good', icon:'check', title:L('Probablemente no estás obligado a declarar', 'You probably don\'t have to file'), body:L('Con un solo pagador y menos de 22.000 € no es obligatorio. Pero si te sale a devolver, preséntala igualmente para cobrarlo.', 'With a single employer and under €22,000 it isn\'t compulsory. But if you\'d get money back, file anyway to claim it.')}) : ''}
-  <p class="xs mute">${L(`Estimación con las escalas estatal y autonómicas vigentes en 2026 y el mínimo personal de tu comunidad. No incluye deducciones autonómicas (alquiler, nacimiento, gastos educativos…), que pueden bajarla más, ni varios pagadores. ${s.ccaa === 'for' ? 'País Vasco y Navarra tienen su propio IRPF: aquí uso la escala general como aproximación.' : ''}`, `Estimate using the 2026 state and regional scales and your region's personal allowance. It doesn't include regional deductions (rent, births, school costs…), which can lower it further, or several employers. ${s.ccaa === 'for' ? 'The Basque Country and Navarre have their own income tax: the general scale is used here as an approximation.' : ''}`)}</p>
+  ${!best.oblig ? insightHTML({tone:'good', icon:'check', title:L('Probablemente no estás obligado a declarar', 'You probably don\'t have to file'), body:pay ? L('Con tus ingresos no es obligatorio y, como te saldría a pagar, puedes no presentarla.', 'With your income it isn\'t compulsory and, since you\'d pay, you can skip it.') : L('No es obligatorio, pero te sale a devolver: preséntala para cobrarlo.', 'It isn\'t compulsory, but you\'d get money back: file it to claim it.')}) : ''}
+  ${best.smi > 0 ? insightHTML({tone:'info', icon:'bulb', title:L(`Tienes derecho a la deducción para sueldos bajos (${money(best.smi)})`, `You qualify for the low-salary deduction (${money(best.smi)})`), body:L('Revisa que el borrador de Renta Web la incluya en «deducciones generales»: a veces hay que marcarla a mano.', 'Check that the Renta Web draft includes it under "deducciones generales": sometimes you must tick it yourself.')}) : ''}
+  <div class="card" style="display:grid;gap:8px"><div class="b">${L('Cómo presentarla', 'How to file it')}</div>
+    <p class="small mute">${L('La app no puede presentar la declaración por ti: se hace en la web de la Agencia Tributaria. Te lleva 10 minutos:', 'The app can\'t file for you: it\'s done on the Tax Agency website. It takes about 10 minutes:')}</p>
+    <p class="small">1. ${L('Entra en Renta Web con Cl@ve, certificado digital o tu número de referencia.', 'Log in to Renta Web with Cl@ve, a digital certificate or your reference number.')}</p>
+    <p class="small">2. ${L('Abre el borrador y compara el resultado con el de aquí.', 'Open the draft and compare its result with this one.')}</p>
+    <p class="small">3. ${L('Si el tuyo es mejor, casi siempre es porque faltan deducciones de tu comunidad (alquiler, hijos…) o la de sueldos bajos: añádelas en el borrador.', 'If yours is better, it\'s almost always missing regional deductions (rent, children…) or the low-salary one: add them to the draft.')}</p>
+    <p class="small">4. ${L('Preséntala antes del 30 de junio. Si sale a pagar, puedes pagar en dos plazos (60 % ahora y 40 % en noviembre).', 'File by 30 June. If you owe, you can pay in two parts (60% now and 40% in November).')}</p>
+  </div>
+  <p class="xs mute">${L(`Cálculo con las escalas de 2026 y las reglas del manual de la Renta 2025 de la Agencia Tributaria (mínimos, reducciones, deducción por alquiler de cada comunidad, plan de pensiones, donativos, maternidad y sueldos bajos). No cubre: autónomos, alquileres que cobras, venta de una vivienda, criptomonedas, discapacidad, familia numerosa, pensiones compensatorias ni el régimen foral de País Vasco y Navarra. La revisaré cuando Hacienda publique el manual de 2026.`, `Calculated with the 2026 scales and the rules in the Tax Agency's 2025 tax return manual (allowances, reductions, each region's rent deduction, pension plan, donations, maternity and low-salary deductions). Not covered: self-employment, rent you receive, selling a home, crypto, disability, large families, maintenance payments or the Basque and Navarre systems. I'll update it when the 2026 manual comes out.`)}</p>
 </section>`;
 };
 V.invertir = () => {
