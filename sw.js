@@ -1,5 +1,5 @@
-const V = 'ramoney-v21';
-const SHELL = ['./', 'index.html', 'styles.css?v=21', 'i18n.js?v=21', 'app.js?v=21', 'luna/normal.webp', 'luna/cara.webp', 'luna/saluda.webp', 'luna/celebra.webp', 'luna/juguetona.webp', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png', 'ramon/cara.webp', 'ramon/saluda.webp', 'ramon/pensativo.webp', 'ramon/celebrando.webp', 'ramon/preocupado.webp'];
+const V = 'ramoney-v22';
+const SHELL = ['./', 'index.html', 'styles.css?v=22', 'i18n.js?v=22', 'app.js?v=22', 'luna/normal.webp', 'luna/cara.webp', 'luna/saluda.webp', 'luna/celebra.webp', 'luna/juguetona.webp', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png', 'ramon/cara.webp', 'ramon/saluda.webp', 'ramon/pensativo.webp', 'ramon/celebrando.webp', 'ramon/preocupado.webp'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
